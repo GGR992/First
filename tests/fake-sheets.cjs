@@ -29,9 +29,9 @@ function mkSheet(name, ss) {
     deleteRows: (r, n) => data.splice(r - 1, n),
     getRange(a, b, nr = 1, nc = 1) {
       if (typeof a === 'string') {
-        const m = a.match(/^([A-Z]+):([A-Z]+)$/);
-        const col = m[1].charCodeAt(0) - 64;
-        return { setNumberFormat: (f) => { fmt[col] = f; } };
+        const m = a.match(/^([A-Z]):([A-Z])$/);
+        const from = m[1].charCodeAt(0) - 64, to = m[2].charCodeAt(0) - 64;
+        return { setNumberFormat: (f) => { for (let col = from; col <= to; col++) fmt[col] = f; } };
       }
       const r = a, c = b;
       return {

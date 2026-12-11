@@ -13,12 +13,13 @@ and can be installed on a phone ("Add to Home Screen"). It also works offline.
 | **Add** | Top-left "Add to database" + left "Smart Recurring" | **Expense** form with quick-fill chips and autofill from past entries. **Income** per person, with "copy last month's income". **From last month** lets you pick last month's bills, adjust the amount or payer, and add them to this month. You can add an entry to any budget month, including last month. |
 | **Stats** | Right-side detailed view / trend analyzer | Shows a 6/12/24-month trend and categories vs last month. Category drill-down shows top items, times bought, last and total amounts. It also has a who-paid-by-month table and a month-vs-month comparison. |
 | **History** | `DB_Transactions` | Every transaction, with search and filters (type, status, month, category, payer) and month totals. |
-| **Shop** | *(new)* `DB_Receipts`, `DB_ReceiptItems` | Add a shopping receipt (photo, screenshot or PDF). The items and prices are read for you, you check them, and they are kept in the sheet so prices can be compared between shops later. See **Receipts** below. |
+| **Shop** | *(new)* `DB_Receipts`, `DB_ReceiptItems`, `DB_Shop` | Groceries in six sections: shared **shopping list**, **receipts** (photo, screenshot or PDF, read on the phone), **meal planner**, **restock reminders**, **grocery budget** and **prices** per shop. See **Shop tab** below. |
 | **Settings** (⚙) | `DB_Setup` | People, currency and categories. Import and export as CSV or JSON. |
 
 Every screen has a compact month switcher at the top right, and most have a row of quick stats.
 The selector at the top left (**All** or one person) narrows **Home, Month and Stats** to one person's expenses and income.
 With two people it is a pair of pills; with three or more it is a button that opens a small menu.
+On the **Shop** tab the same spot switches between the Shop sections instead.
 "Spent vs income" shows everyone and turns green → orange → red as expenses approach and pass income.
 
 The layout adapts to the number of people:
@@ -30,7 +31,22 @@ Names are compared without notes in brackets, so "Chiria (cash)" and "Chiria" co
 in the quick-add / copy-from-last-month features. Expenses whose name contains a keyword (Joint, Cash, …) are
 coloured everywhere; edit the keywords in **Settings → Highlight colours**.
 
-## Receipts (Shop tab)
+## Shop tab
+
+The button at the top left switches between six sections. The app remembers the last one you used.
+
+| Section | What it does |
+|---|---|
+| 🛒 **Shopping list** | One list for both phones. Type `2 lapte` or `bread 500g` and press **Add**. Tap the circle when it is in the cart. Each item shows the last price you paid and where it was cheaper, plus an estimate of the whole list. **Running low** suggests things you usually buy. Saving a receipt ticks what you bought. |
+| 🧾 **Receipts** | Add a receipt and the items and prices are read for you (see below). Optionally the total is also added to the budget as an expense. |
+| 🍽️ **Meal planner** | Plan the week's meals with their ingredients, save favourites as recipes, and put the ingredients on the shopping list with one tap. |
+| 🔔 **Restock reminders** | Learns how often you buy something (after it was bought on 3 different days) and reminds you when it is probably running out. Snooze or stop any reminder. |
+| 💰 **Grocery budget** | Set a monthly grocery budget and see what is left, per week and per day, the pace of spending, spending by shop and whether the shopping list fits. It counts the receipts and the expenses of your grocery category without counting anything twice. |
+| 🏷️ **Prices** | Every product you bought, with its price in each shop over time, a chart and the full history. Alerts tell you when a price went up or when another shop is cheaper. Shops write names differently, so you can join two names into one product (**Same product?**). |
+
+Restock reminders, price alerts and comparisons get better as more receipts are saved; with only a week of receipts they have little to work with.
+
+### Receipts
 
 Tap **Add a receipt**, choose a photo, a screenshot or a PDF (several at once is fine), and the app reads it **on your phone**:
 
@@ -51,6 +67,10 @@ total lines look), plus an invented sample in `tests/fixtures.mjs`. The reading 
 Privacy: receipts contain card digits, addresses and sometimes names, so **no real receipt is stored in this repository**; the tests use invented ones.
 Your receipts live only on your phone and in your own sheet.
 
+The shopping list, meal plan, recipes, the grocery budget and joined products are kept in one **`DB_Shop`** tab (one row each, readable, with the
+full record in the last column). Changes are saved on the phone first and sent in small batches; when both phones change the same thing, the newer
+change wins.
+
 ## Data
 
 * **Shared mode (recommended):** the app reads and writes a Google Sheet (`DB_Transactions` tab, plus an `App_Settings` tab
@@ -61,11 +81,11 @@ Your receipts live only on your phone and in your own sheet.
 * **Local mode:** without a connection, data lives only in this browser (`localStorage`).
   Use **Settings → Export / Import** to back it up or move it.
 
-The Shop tab needs script **version 3**. If your sheet still runs an older script, the Shop tab shows a short "one quick update" box with a
-**Copy new script** button (it fills in your secret); receipts wait safely on the phone until the script is updated.
+The Shop tab needs script **version 4**. If your sheet still runs an older script, the Shop tab shows a short "one quick update" box with a
+**Copy new script** button (it fills in your secret); receipts, the list and the meal plan wait safely on the phone until the script is updated.
 
-Code: `app/js/store.js` (local copy, change queue, settings sync), `app/js/receipts-store.js` (the same for receipts), `app/js/sync.js` (talks to the script),
-`app/apps-script/Code.gs` (the script).
+Code: `app/js/store.js` (local copy, change queue, settings sync), `app/js/receipts-store.js` (the same for receipts), `app/js/shop-store.js` (the same
+for the list, meals, recipes and Shop settings), `app/js/sync.js` (talks to the script), `app/apps-script/Code.gs` (the script).
 
 ## Run locally
 
@@ -80,7 +100,8 @@ cd app && python3 -m http.server 8000
 npm test      # or: node --test      (Node 20 or newer, nothing to install)
 ```
 
-They cover the receipt reader (one invented receipt per shop, with and without typical reading mistakes), the helper functions, and the Apps Script
+They cover the receipt reader (one invented receipt per shop, with and without typical reading mistakes), the helper functions, the Shop
+calculations (products across shops, price alerts, restock, budget), syncing the Shop data between two phones, and the Apps Script
 (`Code.gs` runs against a small in-memory stand-in for Google Sheets).
 
 ## Deploy (free)
@@ -109,10 +130,12 @@ app/
   js/ui.js         shared components, edit sheet
   js/script.js     the Apps Script template + "copy script with my secret" helpers
   js/receipts-store.js  saved receipts and items (local copy + change queue)
+  js/shop-store.js shopping list, meals, recipes, Shop settings (local copy + change queue)
+  js/shop/insights.js  Shop calculations (pure): products across shops, price alerts, restock, budget
   js/receipts/     reading a receipt: profiles.js (per shop), parse.js (engine), read.js (PDF or picture → lines),
                    pdf.js, ocr.js, image.js, lines.js, names.js
-  js/views/*.js    one file per screen
+  js/views/*.js    one file per screen; shop.js switches between the shop-*.js sections
   vendor/          pdf.js and Tesseract (OCR) with their licences, see vendor/README.md
   apps-script/     Code.gs (Google Sheet backend) + SETUP.md
-tests/             node --test: receipt reader, helpers, Apps Script (invented receipts only)
+tests/             node --test: receipt reader, helpers, Shop calculations and sync, Apps Script (invented data only)
 ```

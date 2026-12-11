@@ -1,5 +1,5 @@
 /**
- * Home Budget – Google Sheets API  (script version 3)
+ * Home Budget – Google Sheets API  (script version 4)
  * ---------------------------------------------------------------
  * HOW TO USE (details in SETUP.md):
  *   1. Create a Google Sheet (or open the one you already use).
@@ -17,6 +17,9 @@
  *   • "DB_Receipts" and "DB_ReceiptItems" tabs (created automatically, only when you
  *     add a receipt in the app): one row per shopping receipt and one row per item on it,
  *     ready for comparing prices between shops.
+ *   • "DB_Shop" tab (created automatically, only when you first use the shopping list,
+ *     meal planner or the other Shop sections): one row per list item, planned meal,
+ *     recipe and Shop choice, shared between your phones.
  *
  * Only these tabs are touched. Other tabs are never modified.
  */
@@ -34,11 +37,13 @@ const TAB = 'DB_Transactions';
 const SETTINGS_TAB = 'App_Settings';
 const RECEIPTS_TAB = 'DB_Receipts';
 const ITEMS_TAB = 'DB_ReceiptItems';
+const SHOP_TAB = 'DB_Shop';
 const COLS = 9;
-const SCRIPT_VERSION = 3;
+const SCRIPT_VERSION = 4;
 const HEADER = ['Date', 'Month', 'Description', 'Category', 'Amount', 'Payer', 'Type', 'ID', 'Status'];
 const RECEIPT_HEADER = ['Date', 'Time', 'Store', 'Total', 'Items', 'Payment', 'Branch', 'Adjustments', 'Note', 'Check', 'Receipt no.', 'Source', 'Added', 'ID'];
 const ITEM_HEADER = ['Date', 'Store', 'Item', 'Qty', 'Unit', 'Unit price', 'Amount', 'Discount', 'Net', 'VAT', 'Section', 'Code', 'Normalized', 'Line', 'Receipt ID'];
+const SHOP_HEADER = ['Kind', 'Name', 'Details', 'Date', 'Done', 'Updated', 'ID', 'Data'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
 
@@ -78,6 +83,12 @@ function doPost(e) {
     }
     if (body.action === 'receiptsBatch') {
       return json_(receiptsBatch_(body.ops || []));
+    }
+    if (body.action === 'shopList') {
+      return json_(shopList_(body.rev));
+    }
+    if (body.action === 'shopBatch') {
+      return json_(shopBatch_(body.ops || []));
     }
     return json_({ ok: false, error: 'unknown_action' });
   } catch (err) {
@@ -217,10 +228,10 @@ function writeSettings_(settings, updatedAt) {
 /* ---------------- receipts ---------------- */
 
 // One row per receipt in DB_Receipts, one row per item in DB_ReceiptItems (linked by "Receipt ID").
-// A change counter ("rev", kept in App_Settings!B2) lets the app skip downloading when nothing changed.
+// A change counter ("rev", kept in App_Settings row 2) lets the app skip downloading when nothing changed.
 
 function receiptsList_(clientRev) {
-  const rev = readRev_();
+  const rev = readRev_(2);
   if (clientRev && clientRev === rev) return { ok: true, unchanged: true, rev: rev };
   const ss = spreadsheet_();
   // The two tabs are created when the first receipt is saved, not just by looking.
@@ -266,9 +277,9 @@ function receiptsBatch_(ops) {
       if (removeReceipt_(rs, is, String(op.id))) applied++;
     }
   });
-  if (applied) touchRev_();
+  if (applied) touchRev_(2, 'receiptsRev');
   SpreadsheetApp.flush();
-  return { ok: true, applied: applied, rev: readRev_() };
+  return { ok: true, applied: applied, rev: readRev_(2) };
 }
 
 function addReceipt_(rs, is, rc, items) {
@@ -322,13 +333,13 @@ function deleteRows_(sh, rows) {
   return true;
 }
 
-function readRev_() {
-  const sh = settingsSheet_();
-  return String(sh.getRange(2, 2).getValue() || '');
+// Change counters in App_Settings: row 2 for the receipts, row 3 for the Shop page.
+function readRev_(row) {
+  return String(settingsSheet_().getRange(row, 2).getValue() || '');
 }
 
-function touchRev_() {
-  settingsSheet_().getRange(2, 1, 1, 2).setValues([['receiptsRev', Utilities.getUuid()]]);
+function touchRev_(row, name) {
+  settingsSheet_().getRange(row, 1, 1, 2).setValues([[name, Utilities.getUuid()]]);
 }
 
 function receiptsSheet_() {
@@ -356,6 +367,106 @@ function itemsSheet_() {
     sh.setFrozenRows(1);
   }
   return sh;
+}
+
+/* ---------------- shop: shopping list, meal plan, recipes … ---------------- */
+
+// One row per record in DB_Shop. The app reads back only Kind, ID and Data (the whole record, as JSON);
+// the other columns are there so the list and the meal plan are easy to read in the sheet.
+// Every record carries the time of its last change: an older change never overwrites a newer one.
+
+function shopList_(clientRev) {
+  const rev = readRev_(3);
+  if (clientRev && clientRev === rev) return { ok: true, unchanged: true, rev: rev };
+  const sh = spreadsheet_().getSheetByName(SHOP_TAB);   // created when the first record is saved, not just by looking
+  const rows = [];
+  const last = sh ? sh.getLastRow() : 0;
+  if (last >= 2) {
+    sh.getRange(2, 1, last - 1, SHOP_HEADER.length).getValues().forEach(function (r) {
+      const kind = String(r[0] == null ? '' : r[0]).trim();
+      const d = parseJson_(r[7]);
+      if (kind && d && d.id) rows.push({ c: kind, d: d });
+    });
+  }
+  return { ok: true, rev: rev, rows: rows };
+}
+
+function shopBatch_(ops) {
+  const sh = shopSheet_();
+  const last = sh.getLastRow();
+  const index = {};   // "kind|id" -> { row, u }, or { add, u } for a row added by this request
+  if (last >= 2) {
+    sh.getRange(2, 1, last - 1, SHOP_HEADER.length).getValues().forEach(function (r, i) {
+      const id = String(r[6] == null ? '' : r[6]).trim();
+      const d = parseJson_(r[7]);
+      if (id) index[String(r[0]).trim() + '|' + id] = { row: i + 2, u: d ? Number(d.u) || 0 : 0 };
+    });
+  }
+  const updates = [], removals = [], adds = [];
+  let applied = 0;
+  ops.forEach(function (op) {
+    const kind = String((op && op.c) || '').trim();
+    const id = String(op && op.op === 'put' ? (op.d && op.d.id) || '' : (op && op.id) || '').trim();
+    if (!kind || !id || kind.length > 20 || id.length > 300) return;
+    const k = kind + '|' + id;
+    const hit = index[k];
+    if (op.op === 'put') {
+      const u = Number(op.d.u) || 0;
+      if (hit && hit.u > u) return;                         // a newer change is already saved
+      const values = shopRow_(kind, op.d, op.v || {});
+      if (values[7].length > 45000) return;                 // too big for one cell
+      if (!hit) { index[k] = { add: adds.length, u: u }; adds.push(values); }
+      else {
+        if (hit.row) updates.push({ row: hit.row, values: values }); else adds[hit.add] = values;
+        hit.u = u;
+      }
+      applied++;
+    } else if (op.op === 'del') {
+      if (!hit || hit.u > (Number(op.u) || Infinity)) return;   // changed on another phone after this was deleted: keep it
+      if (hit.row) removals.push(hit.row); else adds[hit.add] = null;
+      delete index[k];
+      applied++;
+    }
+  });
+  updates.forEach(function (x) { sh.getRange(x.row, 1, 1, SHOP_HEADER.length).setValues([x.values]); });
+  deleteRows_(sh, removals);
+  const fresh = adds.filter(function (v) { return v; });
+  if (fresh.length) sh.getRange(sh.getLastRow() + 1, 1, fresh.length, SHOP_HEADER.length).setValues(fresh);
+  if (applied) touchRev_(3, 'shopRev');
+  SpreadsheetApp.flush();
+  return { ok: true, applied: applied, rev: readRev_(3) };
+}
+
+function shopRow_(kind, d, v) {
+  return [kind, safeText_(cut_(v.name, 200)), safeText_(cut_(v.details, 500)), String(v.date || ''), safeText_(cut_(v.done, 40)),
+    new Date(Number(d.u) || Date.now()), String(d.id), JSON.stringify(d)];
+}
+
+function shopSheet_() {
+  const ss = spreadsheet_();
+  let sh = ss.getSheetByName(SHOP_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(SHOP_TAB);
+    sh.getRange(1, 1, 1, SHOP_HEADER.length).setValues([SHOP_HEADER]);
+    sh.getRange('G:H').setNumberFormat('@');   // IDs and the app's data stay plain text
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function parseJson_(v) {
+  if (v == null || v === '') return null;
+  try {
+    const o = JSON.parse(String(v));
+    return o && typeof o === 'object' ? o : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function cut_(v, n) {
+  const s = String(v == null ? '' : v);
+  return s.length > n ? s.slice(0, n - 1) + '…' : s;
 }
 
 function timeText_(v, tz) {

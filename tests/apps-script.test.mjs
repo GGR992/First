@@ -1,4 +1,4 @@
-// The Google Sheets script (app/apps-script/Code.gs): receipts tabs, safety and compatibility. Runs the real script text against an in-memory sheet.
+// The Google Sheets script (app/apps-script/Code.gs): receipts and Shop tabs, safety and compatibility. Runs the real script text against an in-memory sheet.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -80,7 +80,7 @@ test('the budget itself keeps working next to the new tabs', () => {
   const tx = { id: 't1', date: '2026-12-01', month: '2026-12', description: 'Rent', category: 'Housing', amount: 1000, payer: 'Gabi', type: 'expense', paid: false };
   assert.ok(call({ action: 'batch', ops: [{ op: 'add', tx }] }).ok);
   const r = call({ action: 'list' });
-  assert.equal(r.version, 3);
+  assert.equal(r.version, 4);
   assert.equal(r.transactions.length, 1);
   assert.ok(call({ action: 'setSettings', settings: { people: ['A'] }, updatedAt: 5 }).ok);
   assert.equal(call({ action: 'getSettings' }).settings.people[0], 'A');
@@ -95,5 +95,82 @@ test('a wrong secret or an unknown action is refused', () => {
 test('the script in the repository still has placeholders, never a real secret', () => {
   const raw = readFileSync(new URL('../app/apps-script/Code.gs', import.meta.url), 'utf8');
   assert.match(raw, /'PASTE_YOUR_SECRET_HERE'/);
-  assert.match(raw, /SCRIPT_VERSION = 3/);
+  assert.match(raw, /SCRIPT_VERSION = 4/);
+  assert.match(raw, /'PASTE_SPREADSHEET_ID_HERE'/);
+});
+
+/* ---------------- DB_Shop: shopping list, meal plan, recipes … ---------------- */
+
+const item = (id, u, extra = {}) => ({ op: 'put', c: 'list', d: { id, u, name: 'Lapte', qty: '2', done: false, added: u, ...extra }, v: { name: extra.name || 'Lapte', details: '2', date: '2026-12-11', done: extra.done ? 'Yes' : '' } });
+
+test('shop: listing an empty sheet adds no tab; the first save adds DB_Shop', () => {
+  const { ss, call } = fresh();
+  const r = call({ action: 'shopList' });
+  assert.ok(r.ok);
+  assert.deepEqual(r.rows, []);
+  assert.equal(ss.tabs.DB_Shop, undefined);
+  assert.equal(call({ action: 'shopBatch', ops: [item('l1', 100)] }).applied, 1);
+  const sh = ss.tabs.DB_Shop;
+  assert.equal(sh.data[0].join('|'), 'Kind|Name|Details|Date|Done|Updated|ID|Data');
+  assert.deepEqual(sh.data[1].slice(0, 3).map(String), ['list', 'Lapte', '2']);   // readable columns (Sheets may turn "2" into a number)
+  assert.equal(sh.data[1][6], 'l1');
+  assert.equal(JSON.parse(sh.data[1][7]).name, 'Lapte');
+  const back = call({ action: 'shopList' }).rows;
+  assert.deepEqual(back, [{ c: 'list', d: { id: 'l1', u: 100, name: 'Lapte', qty: '2', done: false, added: 100 } }]);
+});
+
+test('shop: the newer change wins, an older one is ignored', () => {
+  const { ss, call } = fresh();
+  call({ action: 'shopBatch', ops: [item('l1', 100)] });
+  assert.equal(call({ action: 'shopBatch', ops: [item('l1', 300, { done: true })] }).applied, 1);
+  assert.equal(call({ action: 'shopBatch', ops: [item('l1', 200, { name: 'Old' })] }).applied, 0, 'an older change arriving late');
+  const rows = call({ action: 'shopList' }).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].d.done, true);
+  assert.equal(ss.tabs.DB_Shop.data[1][4], 'Yes');
+  assert.equal(ss.tabs.DB_Shop.getLastRow(), 2, 'updated in place');
+});
+
+test('shop: deleting, and changes made after a delete on another phone', () => {
+  const { ss, call } = fresh();
+  call({ action: 'shopBatch', ops: [item('l1', 100), item('l2', 100), item('l3', 100)] });
+  assert.equal(call({ action: 'shopBatch', ops: [{ op: 'del', c: 'list', id: 'l2', u: 150 }] }).applied, 1);
+  assert.equal(call({ action: 'shopBatch', ops: [{ op: 'del', c: 'list', id: 'l2', u: 160 }] }).applied, 0, 'deleting twice is harmless');
+  call({ action: 'shopBatch', ops: [item('l3', 500, { name: 'Edited later' })] });
+  assert.equal(call({ action: 'shopBatch', ops: [{ op: 'del', c: 'list', id: 'l3', u: 400 }] }).applied, 0, 'edited after it was deleted elsewhere: kept');
+  assert.deepEqual(call({ action: 'shopList' }).rows.map((r) => r.d.id).sort(), ['l1', 'l3']);
+  assert.equal(ss.tabs.DB_Shop.getLastRow(), 3);
+});
+
+test('shop: several changes to one record in one request, kinds kept apart', () => {
+  const { call } = fresh();
+  const r = call({ action: 'shopBatch', ops: [
+    item('x', 100), { op: 'del', c: 'list', id: 'x', u: 110 }, item('x', 120, { name: 'Again' }),
+    { op: 'put', c: 'meals', d: { id: 'x', u: 100, name: 'Ciorba', date: '2026-12-12', slot: 'lunch', ingredients: ['500 g carne'] }, v: { name: 'Ciorba', details: 'Lunch', date: '2026-12-12' } },
+  ] });
+  assert.equal(r.applied, 4);
+  const rows = call({ action: 'shopList' }).rows;
+  assert.deepEqual(rows.map((x) => `${x.c}:${x.d.name}`).sort(), ['list:Again', 'meals:Ciorba']);
+});
+
+test('shop: names that look like formulas stay text; bad requests change nothing', () => {
+  const { ss, call } = fresh();
+  call({ action: 'shopBatch', ops: [item('f1', 100, { name: '=IMPORTXML("x")' })] });
+  assert.equal(ss.tabs.DB_Shop.data[1][1], '=IMPORTXML("x")');
+  assert.equal(typeof ss.tabs.DB_Shop.data[1][1], 'string');
+  assert.equal(call({ action: 'shopBatch', ops: [{ op: 'put', c: 'list' }, { op: 'del' }, null, { op: 'put', c: '', d: { id: 'z', u: 1 } }] }).applied, 0);
+  const huge = item('big', 100, { note: 'x'.repeat(50000) });
+  assert.equal(call({ action: 'shopBatch', ops: [huge, item('ok', 100)] }).applied, 1, 'a record too big for a cell is skipped, the rest is saved');
+});
+
+test('shop: "unchanged" saves downloading again; receipts and Shop have separate counters', () => {
+  const { call } = fresh();
+  const a = call({ action: 'shopBatch', ops: [item('l1', 100)] });
+  assert.ok(a.rev);
+  assert.equal(call({ action: 'shopList', rev: a.rev }).unchanged, true);
+  const rc = call({ action: 'receiptsBatch', ops: [{ op: 'add', receipt: rc2, items: items2 }] });
+  assert.equal(call({ action: 'shopList', rev: a.rev }).unchanged, true, 'a new receipt does not make the Shop data download again');
+  call({ action: 'shopBatch', ops: [item('l2', 100)] });
+  assert.equal(call({ action: 'receiptsList', rev: rc.rev }).unchanged, true);
+  assert.equal(call({ action: 'shopList', rev: a.rev }).unchanged, undefined);
 });

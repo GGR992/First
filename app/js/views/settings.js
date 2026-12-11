@@ -213,7 +213,7 @@ export function render({ store }) {
         : '<button class="btn danger ghost" data-action="clear-all">Delete all data on this device</button>'}
     </div>
 
-    <p class="hint">Budget app · v3.6 · works offline · <a href="https://github.com/GGR992/First" target="_blank" rel="noopener">source</a></p>
+    <p class="hint">Budget app · v3.7 · works offline · <a href="https://github.com/GGR992/First" target="_blank" rel="noopener">source</a></p>
   </section>`;
 }
 

@@ -28,6 +28,7 @@ export class ReceiptStore {
     this.status = { state: 'idle', error: '', supported: true, lastPull: 0 };
     this.listeners = new Set();
     this.busy = null;
+    this.ver = 0;               // goes up on every change (lets the Shop page reuse what it worked out)
   }
 
   init() {
@@ -42,6 +43,7 @@ export class ReceiptStore {
   setStatus(patch) { this.status = { ...this.status, ...patch }; this.emit(); }
 
   index() {
+    this.ver++;
     this.byReceipt = new Map();
     for (const r of this.items) {
       if (!this.byReceipt.has(r[0])) this.byReceipt.set(r[0], []);
