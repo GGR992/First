@@ -4,30 +4,9 @@ import { parseCSV, rowsToTransactions, toCSV, download } from '../csv.js';
 import { normalizeTx, DEFAULT_SETTINGS } from '../store.js';
 import { isLikelyScriptUrl, makeInviteCode, makeInviteLink, parseInvite } from '../sync.js';
 import { peopleEditorHTML, bindPeopleEditor } from '../people-editor.js';
+import { GUIDE, makeSecret, copyText, loadTemplate } from '../script.js';
 
-const GUIDE = 'https://github.com/GGR992/First/blob/main/app/apps-script/SETUP.md';
-const TEMPLATE_URL = 'apps-script/Code.gs';
-
-let template = '';        // the Apps Script code, fetched from this app
 let scriptShown = false;  // fallback box with the script, if the clipboard is blocked
-
-function makeSecret() {
-  const bytes = crypto.getRandomValues(new Uint8Array(18));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, 'x').replace(/\//g, 'y').replace(/=+$/, '');
-}
-
-async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
-}
-
-async function loadTemplate() {
-  if (template) return template;
-  try {
-    const r = await fetch(TEMPLATE_URL, { cache: 'no-cache' });
-    if (r.ok) template = await r.text();
-  } catch { /* offline */ }
-  return template;
-}
 
 export const actions = {
   'remove-rule'(el, ctx) {
@@ -234,7 +213,7 @@ export function render({ store }) {
         : '<button class="btn danger ghost" data-action="clear-all">Delete all data on this device</button>'}
     </div>
 
-    <p class="hint">Budget app · v3.5 · works offline · <a href="https://github.com/GGR992/First" target="_blank" rel="noopener">source</a></p>
+    <p class="hint">Budget app · v3.6 · works offline · <a href="https://github.com/GGR992/First" target="_blank" rel="noopener">source</a></p>
   </section>`;
 }
 

@@ -1,5 +1,5 @@
 /**
- * Home Budget – Google Sheets API  (script version 2)
+ * Home Budget – Google Sheets API  (script version 3)
  * ---------------------------------------------------------------
  * HOW TO USE (details in SETUP.md):
  *   1. Create a Google Sheet (or open the one you already use).
@@ -14,8 +14,11 @@
  *     Status: Active = still to pay · Hidden / Inactive = paid.
  *   • "App_Settings" tab (created automatically): shared settings such as the
  *     people's names, categories and colours, so every phone sees the same.
+ *   • "DB_Receipts" and "DB_ReceiptItems" tabs (created automatically, only when you
+ *     add a receipt in the app): one row per shopping receipt and one row per item on it,
+ *     ready for comparing prices between shops.
  *
- * Only these two tabs are touched. Other tabs are never modified.
+ * Only these tabs are touched. Other tabs are never modified.
  */
 
 // Leave as is when the script was created from inside the sheet (Extensions → Apps Script).
@@ -29,9 +32,13 @@ const SECRET = 'PASTE_YOUR_SECRET_HERE';
 // Usually no need to change anything below.
 const TAB = 'DB_Transactions';
 const SETTINGS_TAB = 'App_Settings';
+const RECEIPTS_TAB = 'DB_Receipts';
+const ITEMS_TAB = 'DB_ReceiptItems';
 const COLS = 9;
-const SCRIPT_VERSION = 2;
+const SCRIPT_VERSION = 3;
 const HEADER = ['Date', 'Month', 'Description', 'Category', 'Amount', 'Payer', 'Type', 'ID', 'Status'];
+const RECEIPT_HEADER = ['Date', 'Time', 'Store', 'Total', 'Items', 'Payment', 'Branch', 'Adjustments', 'Note', 'Check', 'Receipt no.', 'Source', 'Added', 'ID'];
+const ITEM_HEADER = ['Date', 'Store', 'Item', 'Qty', 'Unit', 'Unit price', 'Amount', 'Discount', 'Net', 'VAT', 'Section', 'Code', 'Normalized', 'Line', 'Receipt ID'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
 
@@ -65,6 +72,12 @@ function doPost(e) {
     }
     if (body.action === 'setSettings') {
       return json_(Object.assign({ ok: true }, writeSettings_(body.settings, body.updatedAt)));
+    }
+    if (body.action === 'receiptsList') {
+      return json_(receiptsList_(body.rev));
+    }
+    if (body.action === 'receiptsBatch') {
+      return json_(receiptsBatch_(body.ops || []));
     }
     return json_({ ok: false, error: 'unknown_action' });
   } catch (err) {
@@ -199,6 +212,167 @@ function writeSettings_(settings, updatedAt) {
   const sh = settingsSheet_();
   sh.getRange(1, 1, 1, 3).setValues([['settings', JSON.stringify(settings), at]]);
   return { settings: settings, updatedAt: at, accepted: true };
+}
+
+/* ---------------- receipts ---------------- */
+
+// One row per receipt in DB_Receipts, one row per item in DB_ReceiptItems (linked by "Receipt ID").
+// A change counter ("rev", kept in App_Settings!B2) lets the app skip downloading when nothing changed.
+
+function receiptsList_(clientRev) {
+  const rev = readRev_();
+  if (clientRev && clientRev === rev) return { ok: true, unchanged: true, rev: rev };
+  const ss = spreadsheet_();
+  // The two tabs are created when the first receipt is saved, not just by looking.
+  const rs = ss.getSheetByName(RECEIPTS_TAB);
+  const is = ss.getSheetByName(ITEMS_TAB);
+  const tz = ss.getSpreadsheetTimeZone();
+  const receipts = [];
+  let last = rs ? rs.getLastRow() : 0;
+  if (last >= 2) {
+    rs.getRange(2, 1, last - 1, RECEIPT_HEADER.length).getValues().forEach(function (r) {
+      const id = String(r[13] == null ? '' : r[13]).trim();
+      if (!id) return;
+      receipts.push({
+        id: id, date: toIso_(r[0], tz), time: timeText_(r[1], tz), store: String(r[2] || ''),
+        total: toNumber_(r[3]), count: Number(r[4]) || 0, payment: String(r[5] || ''), branch: String(r[6] || ''),
+        adjust: toNumber_(r[7]), note: String(r[8] || ''), check: String(r[9] || ''), receiptNo: String(r[10] || ''),
+        source: String(r[11] || ''), addedAt: dateMs_(r[12]),
+      });
+    });
+  }
+  const items = [];
+  last = is ? is.getLastRow() : 0;
+  if (last >= 2) {
+    is.getRange(2, 1, last - 1, ITEM_HEADER.length).getValues().forEach(function (r) {
+      const rid = String(r[14] == null ? '' : r[14]).trim();
+      if (!rid) return;
+      // [receipt id, line, name, normalized, qty, unit, unit price, amount, discount, net, vat, section, code]
+      items.push([rid, Number(r[13]) || 0, String(r[2] || ''), String(r[12] || ''), numOrNull_(r[3]), String(r[4] || ''),
+        numOrNull_(r[5]), numOrNull_(r[6]) || 0, numOrNull_(r[7]) || 0, numOrNull_(r[8]) || 0, r[9], String(r[10] || ''), String(r[11] || '')]);
+    });
+  }
+  return { ok: true, rev: rev, receipts: receipts, items: items };
+}
+
+function receiptsBatch_(ops) {
+  const rs = receiptsSheet_();
+  const is = itemsSheet_();
+  let applied = 0;
+  ops.forEach(function (op) {
+    if (op.op === 'add' && op.receipt && op.receipt.id) {
+      if (addReceipt_(rs, is, op.receipt, op.items || [])) applied++;
+    } else if (op.op === 'remove' && op.id) {
+      if (removeReceipt_(rs, is, String(op.id))) applied++;
+    }
+  });
+  if (applied) touchRev_();
+  SpreadsheetApp.flush();
+  return { ok: true, applied: applied, rev: readRev_() };
+}
+
+function addReceipt_(rs, is, rc, items) {
+  const id = String(rc.id);
+  if (rowsWithId_(rs, 14, id).length) return false; // already stored (a retried request)
+  const added = new Date(Number(rc.addedAt) || Date.now());
+  const row = rs.getLastRow() + 1;
+  rs.getRange(row, 1, 1, RECEIPT_HEADER.length).setValues([[
+    String(rc.date || ''), String(rc.time || ''), safeText_(rc.store), Number(rc.total) || 0, items.length, safeText_(rc.payment),
+    safeText_(rc.branch), Number(rc.adjust) || 0, safeText_(rc.note), safeText_(rc.check), safeText_(rc.receiptNo), safeText_(rc.source), added, id,
+  ]]);
+  if (items.length) {
+    const start = is.getLastRow() + 1;
+    // item rows from the app: [receipt id, line, name, normalized, qty, unit, unit price, amount, discount, net, vat, section, code]
+    is.getRange(start, 1, items.length, ITEM_HEADER.length).setValues(items.map(function (it) {
+      return [String(rc.date || ''), safeText_(rc.store), safeText_(it[2]), it[4] == null ? '' : Number(it[4]), safeText_(it[5]),
+        it[6] == null ? '' : Number(it[6]), Number(it[7]) || 0, Number(it[8]) || 0, Number(it[9]) || 0, it[10] === '' || it[10] == null ? '' : (isNaN(Number(it[10])) ? safeText_(it[10]) : Number(it[10])),
+        safeText_(it[11]), safeText_(it[12]), safeText_(it[3]), Number(it[1]) || 0, id];
+    }));
+  }
+  return true;
+}
+
+function removeReceipt_(rs, is, id) {
+  const a = deleteRows_(rs, rowsWithId_(rs, 14, id));
+  const b = deleteRows_(is, rowsWithId_(is, 15, id));
+  return a || b;
+}
+
+// Row numbers (2 and up) whose cell in column `col` equals id.
+function rowsWithId_(sh, col, id) {
+  const last = sh.getLastRow();
+  const rows = [];
+  if (last < 2) return rows;
+  const values = sh.getRange(2, col, last - 1, 1).getValues();
+  for (let i = 0; i < values.length; i++) if (String(values[i][0]).trim() === id) rows.push(i + 2);
+  return rows;
+}
+
+// Deletes the given rows, bottom first, in runs (so a receipt's items go in one step).
+function deleteRows_(sh, rows) {
+  if (!rows.length) return false;
+  rows.sort(function (x, y) { return y - x; });
+  let i = 0;
+  while (i < rows.length) {
+    let j = i;
+    while (j + 1 < rows.length && rows[j + 1] === rows[j] - 1) j++;
+    sh.deleteRows(rows[j], rows[i] - rows[j] + 1);
+    i = j + 1;
+  }
+  return true;
+}
+
+function readRev_() {
+  const sh = settingsSheet_();
+  return String(sh.getRange(2, 2).getValue() || '');
+}
+
+function touchRev_() {
+  settingsSheet_().getRange(2, 1, 1, 2).setValues([['receiptsRev', Utilities.getUuid()]]);
+}
+
+function receiptsSheet_() {
+  const ss = spreadsheet_();
+  let sh = ss.getSheetByName(RECEIPTS_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(RECEIPTS_TAB);
+    sh.getRange(1, 1, 1, RECEIPT_HEADER.length).setValues([RECEIPT_HEADER]);
+    sh.getRange('B:B').setNumberFormat('@');   // time as plain text (HH:MM)
+    sh.getRange('K:K').setNumberFormat('@');   // receipt numbers keep their leading zeros
+    sh.getRange('N:N').setNumberFormat('@');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function itemsSheet_() {
+  const ss = spreadsheet_();
+  let sh = ss.getSheetByName(ITEMS_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(ITEMS_TAB);
+    sh.getRange(1, 1, 1, ITEM_HEADER.length).setValues([ITEM_HEADER]);
+    sh.getRange('L:L').setNumberFormat('@');   // barcodes are text, not numbers
+    sh.getRange('O:O').setNumberFormat('@');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function timeText_(v, tz) {
+  if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v)) return Utilities.formatDate(v, tz, 'HH:mm');
+  const m = String(v || '').match(/(\d{1,2}):(\d{2})/);
+  return m ? pad_(Number(m[1])) + ':' + m[2] : '';
+}
+
+function dateMs_(v) {
+  if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v)) return v.getTime();
+  return Number(v) || 0;
+}
+
+function numOrNull_(v) {
+  if (v === '' || v == null) return null;
+  const n = typeof v === 'number' ? v : Number(String(v).replace(',', '.'));
+  return isNaN(n) ? null : n;
 }
 
 /* ---------------- helpers ---------------- */

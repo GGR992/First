@@ -44,6 +44,9 @@ export class SheetsRemote {
   batch(ops) { return this.call({ action: 'batch', ops }); }
   getSettings() { return this.call({ action: 'getSettings' }); }
   setSettings(settings, updatedAt) { return this.call({ action: 'setSettings', settings, updatedAt }); }
+  // Receipts (script version 3 and newer). `rev` lets the script answer "unchanged" without sending everything again.
+  receiptsList(rev) { return this.call({ action: 'receiptsList', rev: rev || '' }, 60000); }
+  receiptsBatch(ops) { return this.call({ action: 'receiptsBatch', ops }, 60000); }
 }
 
 /* ---------- connection code / link ---------- */

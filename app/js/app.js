@@ -1,4 +1,5 @@
 import { Store } from './store.js';
+import { ReceiptStore } from './receipts-store.js';
 import { monthKey, addMonths, monthLabelShort, setCurrency, esc } from './util.js';
 import { openTxSheet, toast } from './ui.js';
 import * as home from './views/home.js';
@@ -6,25 +7,28 @@ import * as current from './views/current.js';
 import * as add from './views/add.js';
 import * as stats from './views/stats.js';
 import * as history from './views/history.js';
+import * as shop from './views/shop.js';
 import * as settings from './views/settings.js';
 import * as welcome from './views/welcome.js';
 import { personIndex } from './ui.js';
 
-const views = { home, current, add, stats, history, settings, welcome };
+const views = { home, current, add, stats, history, shop, settings, welcome };
 // Screens that follow the person selector (All / one person).
 const PERSON_TABS = new Set(['home', 'current', 'stats']);
 let personMenuOpen = false;
-const TITLES = { home: 'Overview', current: 'This month', add: 'Add', stats: 'Stats', history: 'History', settings: 'Settings' };
+const TITLES = { home: 'Overview', current: 'This month', add: 'Add', stats: 'Stats', history: 'History', shop: 'Shopping', settings: 'Settings' };
 
 const state = { month: monthKey(), tab: 'home', query: '', person: 'all' };
 try { state.person = localStorage.getItem('budget.person') || 'all'; } catch { /* ignore */ }
 try { const m = sessionStorage.getItem('budget.month'); if (/^\d{4}-\d{2}$/.test(m)) state.month = m; } catch { /* ignore */ }
 
 const store = new Store();
+const receipts = new ReceiptStore(store);
 const root = document.getElementById('view');
 
 const ctx = {
   store,
+  receipts,
   state,
   toast,
   render: () => render(),
@@ -113,7 +117,14 @@ function renderBackground() {
   render();
 }
 document.addEventListener('focusout', () => setTimeout(() => { if (renderPending && !isEditing()) { renderPending = false; render(); } }, 150));
-store.onSync(() => { renderSync(); if (state.tab === 'settings' && store.connected) renderBackground(); });
+let wasConnected = false;
+store.onSync(() => {
+  renderSync();
+  if (store.connected && !wasConnected) receipts.sync();   // just connected: saved receipts go up, the sheet's come down
+  if (!store.connected && wasConnected) receipts.setStatus({ state: 'idle', error: '', supported: true });
+  wasConnected = store.connected;
+  if (state.tab === 'settings' && store.connected) renderBackground();
+});
 
 async function handleInvite(query) {
   const p = new URLSearchParams(query);
@@ -198,7 +209,10 @@ document.addEventListener('click', async (e) => {
 });
 
 store.subscribe((info) => (info?.background ? renderBackground() : render()));
+receipts.subscribe(() => { if (state.tab === 'shop') renderBackground(); });
 await store.init();
+receipts.init();
+wasConnected = store.connected;
 window.addEventListener('hashchange', route);
 route();
 renderSync();
@@ -207,6 +221,8 @@ renderSync();
 // foreground, when the connection returns, and every 2 minutes while open.
 const autoPull = (minAgeMs) => {
   if (!store.connected || document.visibilityState !== 'visible') return;
+  if (state.tab === 'shop') receipts.sync();                  // looking at the receipts: keep them fresh
+  else if (receipts.waiting) receipts.flush().catch(() => {});   // receipts saved while offline
   if (Date.now() - store.sync.lastPull < minAgeMs) { store.flush(); return; }
   store.pull().catch(() => {});
 };

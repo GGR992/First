@@ -65,7 +65,8 @@ Names, categories and colours are stored in the sheet too, so every phone shows 
 ---
 
 ## C. Updating the script
-When a new version of the app needs a newer script (for example to share names and categories between phones):
+When a new version of the app needs a newer script (for example to share names and categories between phones, or, with script **version 3**, to store
+shopping receipts in the **Shop** tab):
 
 1. Open the sheet → **Extensions → Apps Script**.
 2. Copy your current `SECRET` line (and `SHEET_ID` if you made a standalone script).
@@ -77,7 +78,9 @@ When a new version of the app needs a newer script (for example to share names a
    The URL stays the same, so the phones keep working.
 
 If a phone says **"older version"** under Shared Google Sheet, the script has not been updated yet.
-The app still works; only names and categories are not shared.
+The app still works; only names and categories are not shared. If the **Shop** tab says **"One quick update is needed"**, the script is older than version 3:
+tap **Copy new script** there (it already contains your secret), paste it over the old code, save, and do step 5 (**New version → Deploy**).
+Receipts you add meanwhile stay on the phone and are sent to the sheet automatically afterwards.
 
 ---
 
@@ -90,7 +93,8 @@ If the script is **not** created from inside the sheet, also fill in `SHEET_ID`
 (the long part of the sheet's address between `/d/` and `/edit` — the whole thing, no `…`)
 **in the Apps Script editor only, never in the GitHub file.**
 
-The script only reads and writes columns A–I of `DB_Transactions` and its own `App_Settings` tab. Other tabs are never touched.
+The script only reads and writes columns A–I of `DB_Transactions` and its own tabs: `App_Settings` and, once you add a receipt, `DB_Receipts` and
+`DB_ReceiptItems` (created automatically). Other tabs are never touched.
 
 ---
 
@@ -104,3 +108,4 @@ The script only reads and writes columns A–I of `DB_Transactions` and its own 
 | **No spreadsheet: create this script from inside the sheet** | The script is standalone: either create it from the sheet (Extensions → Apps Script) or fill in `SHEET_ID`. |
 | **Authorization / "unverified app"** | Normal for your own script: Advanced → Go to … → Allow. |
 | Names don't show on the other phone | Update the script (part C). |
+| **Shop** tab: "One quick update is needed" | The script is older than version 3. Update it (part C); your receipts are kept on the phone meanwhile. |
