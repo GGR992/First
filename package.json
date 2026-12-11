@@ -1,0 +1,9 @@
+{
+  "name": "home-budget",
+  "private": true,
+  "type": "module",
+  "description": "The app itself needs no build. This file only lets you run the tests: npm test (Node 20 or newer).",
+  "scripts": {
+    "test": "node --test"
+  }
+}

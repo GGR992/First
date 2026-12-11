@@ -84,8 +84,8 @@ export function segmented(name, options, value, { action } = {}) {
       ${action ? `data-action="${action}"` : ''} data-value="${esc(o.value)}" data-name="${name}">${o.label}</button>`).join('')}</div>`;
 }
 
-export function emptyState(title, body, actions = '') {
-  return `<div class="empty"><div class="empty-ico" aria-hidden="true">🪙</div><h3>${esc(title)}</h3><p>${body}</p>${actions}</div>`;
+export function emptyState(title, body, actions = '', icon = '🪙') {
+  return `<div class="empty"><div class="empty-ico" aria-hidden="true">${icon}</div><h3>${esc(title)}</h3><p>${body}</p>${actions}</div>`;
 }
 
 /* ---------- transaction form ---------- */

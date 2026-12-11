@@ -1,0 +1,140 @@
+// Shop › Shopping list: one list for the whole home, with what things cost last time and where they are cheaper.
+import { esc, todayISO, round2 } from '../util.js';
+import { emptyState } from '../ui.js';
+import { parseQuickAdd, estimateList, matchProduct } from '../shop/insights.js';
+import { normName } from '../receipts/names.js';
+import { insights, rm, n2, priceText, plural, CHECK_SVG, addToList, onList, openSheet, shareNote, budgetFor } from './shop-common.js';
+
+function itemRow(it, est) {
+  const e = est?.byId.get(it.id);
+  const h = e?.hint;
+  const sub = [it.qty, it.note].filter(Boolean).map(esc).join(' · ');
+  let price = '';
+  if (h && !it.done) {
+    price = `last ${priceText(h.last.unitPrice, h.unit)} at ${esc(h.last.store)}`;
+    if (h.cheaper) price += ` · <b class="good-text">${priceText(h.cheaper.unitPrice, h.unit)} at ${esc(h.cheaper.store)}</b>`;
+  }
+  const label = it.done ? `Put ${it.name} back on the list` : `Mark ${it.name} as bought`;
+  return `<li class="sl-item${it.done ? ' done' : ''}">
+    <button type="button" class="check${it.done ? ' on' : ''}" data-action="sl-toggle" data-id="${esc(it.id)}" aria-pressed="${Boolean(it.done)}" aria-label="${esc(label)}">${CHECK_SVG}</button>
+    <button type="button" class="sl-main" data-action="sl-edit" data-id="${esc(it.id)}">
+      <span class="sl-name">${esc(it.name)}</span>
+      ${sub ? `<span class="sl-sub">${sub}</span>` : ''}
+      ${price ? `<span class="sl-sub">${price}</span>` : ''}
+    </button>
+    ${e?.est != null && !it.done ? `<span class="sl-est" title="At the price paid last time">~${n2(e.est)}</span>` : ''}
+  </li>`;
+}
+
+function estimateCard(ctx, est, count) {
+  if (!count || !est.priced) return '';
+  const shops = est.stores.filter((s) => s.covered >= 2).slice(0, 3);
+  const b = budgetFor(ctx, todayISO().slice(0, 7));
+  let fit = '';
+  if (b.cfg.set && b.sum.thisWeek) {
+    const left = round2(b.sum.thisWeek.allowance - b.sum.thisWeek.spent);
+    fit = left <= 0 ? `<p class="sl-fit bad-text">This week's grocery budget is used up.</p>`
+      : `<p class="sl-fit ${left >= est.total ? 'good-text' : 'warn-text'}">${left >= est.total ? '✓' : '⚠'} ${rm(left)} left in this week's grocery budget.</p>`;
+  }
+  return `<div class="card sl-estimate">
+    <div class="sl-total"><span>About <b>${rm(est.total)}</b></span><small>${est.priced} of ${plural(count, 'item')} priced, at what you paid last time</small></div>
+    ${shops.length >= 2 ? `<table class="table sl-shops"><thead><tr><th>Everything in one shop</th><th>Items</th><th class="num">Total</th></tr></thead><tbody>
+      ${shops.map((s) => `<tr><td>${esc(s.store)}</td><td>${s.covered} of ${est.priced}</td><td class="num">${rm(s.total)}</td></tr>`).join('')}</tbody></table>
+      <p class="hint left">Only items with a price from that shop are counted.</p>` : ''}
+    ${fit}
+  </div>`;
+}
+
+export function render(ctx) {
+  const ins = insights(ctx);
+  const items = ctx.shop.all('list');
+  const open = items.filter((x) => !x.done).sort((a, b) => (b.added || 0) - (a.added || 0));
+  const done = items.filter((x) => x.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const est = estimateList(open, ins.idx, ins.today);
+  const low = [...ins.restock.due, ...ins.restock.soon].filter((e) => !onList(ctx, e.product, ins.idx)).slice(0, 12);
+  const names = ins.idx.list.slice(0, 250).map((g) => `<option value="${esc(g.name)}"></option>`).join('');
+  return `<section class="stack">
+    <form class="sl-add" id="sl-form" autocomplete="off">
+      <input id="sl-input" name="entry" placeholder="Add an item, e.g. 2 lapte" list="sl-names" enterkeyhint="done" maxlength="80" aria-label="Item to add">
+      <button type="submit" class="btn primary">Add</button>
+      <datalist id="sl-names">${names}</datalist>
+    </form>
+    ${low.length ? `<div class="stack tight"><h3 class="group-head"><span>Running low</span><a href="#/shop?s=restock">Reminders</a></h3>
+      <div class="chips-scroll">${low.map((e) => `<button type="button" class="chip" data-action="sl-low" data-key="${esc(e.product.key)}">＋ ${esc(e.product.name)}</button>`).join('')}</div></div>` : ''}
+    ${open.length ? `<div class="card flush"><div class="card-head pad"><h2>To buy <span class="count">${open.length}</span></h2></div>
+      <ul class="sl-list">${open.map((it) => itemRow(it, est)).join('')}</ul></div>`
+    : emptyState(done.length ? 'All bought' : 'Your list is empty', done.length ? 'Everything on the list is in the cart.' : 'Type what you need above, or add a meal’s ingredients from the <a href="#/shop?s=meals">meal planner</a>. Things you buy often appear under <b>Running low</b> once a few receipts are saved.', '', done.length ? '✅' : '🛒')}
+    ${estimateCard(ctx, est, open.length)}
+    ${done.length ? `<div class="card flush"><div class="card-head pad"><h2>In the cart <span class="count">${done.length}</span></h2>
+      <button type="button" class="btn ghost sm" data-action="sl-clear">Clear</button></div>
+      <ul class="sl-list">${done.map((it) => itemRow(it, null)).join('')}</ul></div>` : ''}
+    ${open.length || done.length ? '<p class="hint">Tick things as they go in the cart. Saving the shop’s receipt ticks them for you.</p>' : ''}
+    ${shareNote(ctx, 'the list')}
+  </section>`;
+}
+
+/** Adds what was typed in the box (or puts a bought item back on the list). */
+function addTyped(ctx, input) {
+  const text = input.value.trim();
+  if (!text) return;
+  const { name, qty } = parseQuickAdd(text);
+  if (!name) return;
+  const same = ctx.shop.all('list').find((x) => normName(x.name) === normName(name));
+  if (same && !same.done) { ctx.toast(`${same.name} is already on the list`); input.select(); return; }
+  if (same) ctx.shop.patch('list', same.id, { done: false, doneAt: 0, qty: qty || same.qty, added: Date.now() });
+  else ctx.shop.put('list', { name, qty, note: '', done: false, added: Date.now(), src: '' });
+  input.value = '';
+  ctx.render();
+  document.getElementById('sl-input')?.focus();   // keep the keyboard open for the next item
+}
+
+function openEdit(ctx, it) {
+  const ins = insights(ctx);
+  const g = matchProduct(it.name, ins.idx);
+  const info = g ? `<p class="hint left">Bought ${plural(g.count, 'time')} · last ${priceText(g.lastPriced.unitPrice, g.unit)} at ${esc(g.lastPriced.store)}.
+    <a href="#/shop?s=prices&amp;p=${encodeURIComponent(g.key)}">See prices</a></p>` : '';
+  openSheet({
+    title: 'Edit item',
+    body: `<label class="field"><span>Item</span><input name="name" value="${esc(it.name)}" maxlength="80" required autocomplete="off"></label>
+      <div class="row2">
+        <label class="field"><span>Quantity</span><input name="qty" value="${esc(it.qty || '')}" maxlength="20" placeholder="e.g. 2 or 500 g" autocomplete="off"></label>
+        <label class="field"><span>Note</span><input name="note" value="${esc(it.note || '')}" maxlength="80" placeholder="e.g. the big pack" autocomplete="off"></label>
+      </div>${info}`,
+    del: 'Delete',
+    onSubmit(f, showError) {
+      const name = f.name.value.trim();
+      if (!name) { showError('Add the item name'); return false; }
+      ctx.shop.patch('list', it.id, { name, qty: f.qty.value.trim(), note: f.note.value.trim() });
+      return true;
+    },
+    onDelete() {
+      const copy = ctx.shop.del('list', it.id);
+      ctx.toast(`Removed ${it.name}`, { undo: () => ctx.shop.put('list', copy) });
+      return true;
+    },
+  });
+}
+
+export function mount(root, ctx) {
+  const form = root.querySelector('#sl-form');
+  if (form) form.addEventListener('submit', (e) => { e.preventDefault(); addTyped(ctx, form.elements.entry); });   // (not “item”: that name is taken by elements.item())
+}
+
+export const actions = {
+  'sl-toggle'(el, ctx) {
+    const it = ctx.shop.get('list', el.dataset.id);
+    if (it) ctx.shop.patch('list', it.id, { done: !it.done, doneAt: it.done ? 0 : Date.now() });
+  },
+  'sl-edit'(el, ctx) { const it = ctx.shop.get('list', el.dataset.id); if (it) openEdit(ctx, it); },
+  'sl-clear'(el, ctx) {
+    const done = ctx.shop.all('list').filter((x) => x.done);
+    if (!done.length) return;
+    ctx.shop.batch(() => done.forEach((x) => ctx.shop.del('list', x.id)));
+    ctx.toast(`Cleared ${plural(done.length, 'item')}`, { undo: () => ctx.shop.batch(() => done.forEach((x) => ctx.shop.put('list', x))) });
+  },
+  'sl-low'(el, ctx) {
+    const g = insights(ctx).idx.byKey.get(el.dataset.key);
+    if (!g) return;
+    if (addToList(ctx, { name: g.name, product: g, src: 'restock' })) ctx.toast(`Added ${g.name}`);
+  },
+};

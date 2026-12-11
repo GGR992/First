@@ -1,4 +1,6 @@
 import { Store } from './store.js';
+import { ReceiptStore } from './receipts-store.js';
+import { ShopStore } from './shop-store.js';
 import { monthKey, addMonths, monthLabelShort, setCurrency, esc } from './util.js';
 import { openTxSheet, toast } from './ui.js';
 import * as home from './views/home.js';
@@ -6,25 +8,30 @@ import * as current from './views/current.js';
 import * as add from './views/add.js';
 import * as stats from './views/stats.js';
 import * as history from './views/history.js';
+import * as shop from './views/shop.js';
 import * as settings from './views/settings.js';
 import * as welcome from './views/welcome.js';
 import { personIndex } from './ui.js';
 
-const views = { home, current, add, stats, history, settings, welcome };
+const views = { home, current, add, stats, history, shop, settings, welcome };
 // Screens that follow the person selector (All / one person).
 const PERSON_TABS = new Set(['home', 'current', 'stats']);
 let personMenuOpen = false;
-const TITLES = { home: 'Overview', current: 'This month', add: 'Add', stats: 'Stats', history: 'History', settings: 'Settings' };
+const TITLES = { home: 'Overview', current: 'This month', add: 'Add', stats: 'Stats', history: 'History', shop: 'Shopping', settings: 'Settings' };
 
 const state = { month: monthKey(), tab: 'home', query: '', person: 'all' };
 try { state.person = localStorage.getItem('budget.person') || 'all'; } catch { /* ignore */ }
 try { const m = sessionStorage.getItem('budget.month'); if (/^\d{4}-\d{2}$/.test(m)) state.month = m; } catch { /* ignore */ }
 
 const store = new Store();
+const receipts = new ReceiptStore(store);
+const shopData = new ShopStore(store);   // shopping list, meal plan, recipes… (Shop page)
 const root = document.getElementById('view');
 
 const ctx = {
   store,
+  receipts,
+  shop: shopData,
   state,
   toast,
   render: () => render(),
@@ -82,6 +89,11 @@ const shared = {
     render();
   },
   'toggle-person-menu'() { personMenuOpen = !personMenuOpen; render(); },
+  'shop-section'(el) {
+    personMenuOpen = false;
+    const target = `#/shop?s=${el.dataset.value}`;
+    if (location.hash === target) render(); else location.hash = target;
+  },
   async 'sync-now'() {
     if (!store.connected) { ctx.go('settings'); return; }
     try { await store.pull(); toast('Up to date with the Google Sheet'); } catch (e) { toast(`Sync failed: ${e.message}`); }
@@ -113,7 +125,17 @@ function renderBackground() {
   render();
 }
 document.addEventListener('focusout', () => setTimeout(() => { if (renderPending && !isEditing()) { renderPending = false; render(); } }, 150));
-store.onSync(() => { renderSync(); if (state.tab === 'settings' && store.connected) renderBackground(); });
+let wasConnected = false;
+store.onSync(() => {
+  renderSync();
+  if (store.connected && !wasConnected) { receipts.sync(); shopData.sync(); }   // just connected: what was saved here goes up, the sheet's comes down
+  if (!store.connected && wasConnected) {
+    receipts.setStatus({ state: 'idle', error: '', supported: true });
+    shopData.setStatus({ state: 'idle', error: '', supported: true });
+  }
+  wasConnected = store.connected;
+  if (state.tab === 'settings' && store.connected) renderBackground();
+});
 
 async function handleInvite(query) {
   const p = new URLSearchParams(query);
@@ -133,8 +155,27 @@ function route() {
   window.scrollTo(0, 0);
 }
 
+// On the Shop page the same place switches between its sections.
+function renderSectionControl(box) {
+  const cur = shop.current(ctx);
+  const sec = shop.SECTIONS.find((x) => x.id === cur);
+  const counts = personMenuOpen ? shop.badges(ctx) : {};
+  box.hidden = false;
+  box.className = 'person-wrap section-wrap';
+  box.setAttribute('role', 'navigation');
+  box.setAttribute('aria-label', 'Shop sections');
+  box.innerHTML = `<button type="button" class="person-btn" data-action="toggle-person-menu" aria-haspopup="true" aria-expanded="${personMenuOpen}">
+      <span class="sec-ico" aria-hidden="true">${sec.icon}</span><b>${sec.label}</b><span class="chev" aria-hidden="true">▾</span></button>
+    ${personMenuOpen ? `<ul class="menu">${shop.SECTIONS.map((x) =>
+      `<li><button type="button" class="menu-item${x.id === cur ? ' on' : ''}" data-action="shop-section" data-value="${x.id}"${x.id === cur ? ' aria-current="page"' : ''}>
+        <span class="sec-ico" aria-hidden="true">${x.icon}</span><span>${x.label}</span>${counts[x.id] ? `<span class="badge">${counts[x.id]}</span>` : ''}${x.id === cur ? '<span class="tick" aria-hidden="true">✓</span>' : ''}</button></li>`).join('')}</ul>` : ''}`;
+}
+
 function renderPersonControl(people, tab) {
   const box = document.getElementById('personSeg');
+  if (tab === 'shop') { renderSectionControl(box); return; }
+  box.setAttribute('role', 'tablist');
+  box.setAttribute('aria-label', 'Whose budget');
   const show = people.length > 1 && PERSON_TABS.has(tab);
   box.hidden = !show;
   if (!show) { personMenuOpen = false; return; }
@@ -166,6 +207,7 @@ function render() {
   document.getElementById('pageTitle').textContent = tab === 'welcome' ? 'Welcome' : TITLES[tab];
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   document.body.dataset.tab = tab;
+  document.body.dataset.section = tab === 'shop' ? shop.current(ctx) : '';
   const v = views[tab];
   const y = window.scrollY;
   document.documentElement.style.setProperty('--hdr', document.querySelector('.topbar').offsetHeight + 'px');
@@ -198,7 +240,12 @@ document.addEventListener('click', async (e) => {
 });
 
 store.subscribe((info) => (info?.background ? renderBackground() : render()));
+receipts.subscribe(() => { if (state.tab === 'shop') renderBackground(); });
+shopData.subscribe(() => { if (state.tab === 'shop') renderBackground(); });
 await store.init();
+receipts.init();
+shopData.init();
+wasConnected = store.connected;
 window.addEventListener('hashchange', route);
 route();
 renderSync();
@@ -207,6 +254,11 @@ renderSync();
 // foreground, when the connection returns, and every 2 minutes while open.
 const autoPull = (minAgeMs) => {
   if (!store.connected || document.visibilityState !== 'visible') return;
+  if (state.tab === 'shop') { receipts.sync(); shopData.sync(); }   // on the Shop page: keep it fresh
+  else {
+    if (receipts.waiting) receipts.flush().catch(() => {});       // saved while offline
+    if (shopData.waiting) shopData.flush().catch(() => {});
+  }
   if (Date.now() - store.sync.lastPull < minAgeMs) { store.flush(); return; }
   store.pull().catch(() => {});
 };
