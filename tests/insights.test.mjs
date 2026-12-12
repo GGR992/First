@@ -175,6 +175,26 @@ test('your own names for a product: found by them, with typos, and suggested', (
   assert.deepEqual(searchProducts(ix, 'tomate').map((g) => g.key), [key], 'the Prices search finds it too');
 });
 
+test('one name of yours for several products: kept for each, the most bought one is used', () => {
+  const p = [...purchases, ...purchasesFrom([{ id: 'rc_c1', date: '2026-12-01', store: 'Kaufland' }, { id: 'rc_c2', date: '2026-12-08', store: 'Kaufland' }],
+    [['rc_c1', 1, 'SHEBA PASARE SI VITA', normName('SHEBA PASARE SI VITA'), 1, 'buc', 4.19, 4.19],
+      ['rc_c1', 2, 'SHEBA CURCAN 85G', normName('SHEBA CURCAN 85G'), 1, 'buc', 4.19, 4.19],
+      ['rc_c2', 1, 'SHEBA CURCAN 85G', normName('SHEBA CURCAN 85G'), 1, 'buc', 4.29, 4.29]])];
+  const a = normName('SHEBA PASARE SI VITA'), b = normName('SHEBA CURCAN 85G');
+  const ix = buildProducts(p, [], [
+    { id: `mancare pisiki|${a}`, name: 'mancare pisiki', norm: a },
+    { id: `mancare pisiki|${b}`, name: 'mancare pisiki', norm: b },
+    { id: 'mancare pisiki', name: 'mancare pisiki', norm: b },   // saved by the older version: no double
+  ]);
+  assert.equal(ix.byKey.get(a).aliases.length, 1);
+  assert.equal(ix.byKey.get(b).aliases.length, 1);
+  assert.deepEqual(ix.byAlias.get('mancare pisiki').map((g) => g.key), [b, a], 'most bought first');
+  const m = findProduct('Mancare pisiki', ix);
+  assert.equal(m.g.key, b);
+  assert.equal(m.others, 1);
+  assert.equal(suggestItems('manc', ix).filter((x) => x.name === 'mancare pisiki').length, 1, 'suggested once');
+});
+
 test('price hint: last price and a cheaper shop', () => {
   const cheese = idx.byNorm.get(normName('Cascaval Delaco 400g'));
   const h = priceHint(cheese, TODAY);

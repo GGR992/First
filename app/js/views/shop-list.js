@@ -11,7 +11,7 @@ function itemRow(it, est) {
   const sub = [it.qty, it.note].filter(Boolean).map(esc).join(' · ');
   let price = '';
   if (h && !it.done) {
-    price = `${e.fuzzy ? `≈ ${esc(e.g.name)} · ` : e.alias ? `${esc(e.g.name)} · ` : ''}last ${priceText(h.last.unitPrice, h.unit)} at ${esc(h.last.store)}`;
+    price = `${e.fuzzy ? `≈ ${esc(e.g.name)} · ` : e.alias ? `${esc(e.g.name)}${e.others ? ` (or ${plural(e.others, 'other')})` : ''} · ` : ''}last ${priceText(h.last.unitPrice, h.unit)} at ${esc(h.last.store)}`;
     if (h.cheaper) price += ` · <b class="good-text">${priceText(h.cheaper.unitPrice, h.unit)} at ${esc(h.cheaper.store)}</b>`;
   }
   const label = it.done ? `Put ${it.name} back on the list` : `Mark ${it.name} as bought`;
