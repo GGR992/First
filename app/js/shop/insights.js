@@ -165,22 +165,162 @@ function finishProduct(g) {
   return g;
 }
 
-/** The product a typed name most likely means: the same name, or a product that has all the typed words (most bought wins). */
-export function matchProduct(text, idx) {
+/* ---------------- typing mistakes ---------------- */
+
+/**
+ * Typing mistakes between two words: a letter missing, a letter too many, two letters swapped, or (in long words
+ * only) a wrong letter. Returns how many, or max + 1 when there are more than max.
+ * A wrong letter in a short word changes the meaning too often (ceapa / ceafa, mere / pere), so it is not a typo there.
+ */
+export function typoDistance(a, b, max = 2) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  const sub = Math.min(a.length, b.length) >= 8 ? 1 : max + 1;
+  let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let low = i;
+    for (let j = 1; j <= b.length; j++) {
+      let d = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : sub));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, prev2[j - 2] + 1);   // swapped
+      cur.push(d);
+      if (d < low) low = d;
+    }
+    if (low > max) return max + 1;
+    prev2 = prev; prev = cur;
+  }
+  return Math.min(prev[b.length], max + 1);
+}
+
+/** How many typing mistakes a word may have: none in words up to 4 letters, 1 up to 7, then 2. */
+export const typosAllowed = (word) => (word.length <= 4 ? 0 : word.length <= 7 ? 1 : 2);
+
+/** The word of a product closest to a typed word: { word, d }, or null when none is close enough. */
+function closestWord(typed, productWords) {
+  if (productWords.has(typed)) return { word: typed, d: 0 };
+  const max = typosAllowed(typed);
+  if (!max) return null;
+  let best = null;
+  for (const w of productWords) {
+    if (typosAllowed(w) === 0) continue;
+    const d = typoDistance(typed, w, max);
+    if (d <= max && (!best || d < best.d)) best = { word: w, d };
+  }
+  return best;
+}
+
+/* ---------------- what a typed name means ---------------- */
+
+/**
+ * The product a typed name most likely means, and whether it was a guess:
+ * { g, fuzzy: false } for the same name or a product that has all the typed words (most bought wins);
+ * { g, fuzzy: true, fix: Map(typed word -> product word) } when the words are only spelled a bit differently
+ * ("mozarella" -> "Mozzarella"). null when nothing fits.
+ */
+export function findProduct(text, idx) {
   const norm = normName(text);
   if (!norm || !idx) return null;
   const exact = idx.byNorm.get(norm);
-  if (exact) return exact;
+  if (exact) return { g: exact, fuzzy: false };
   const w = words(norm);
   if (!w.length) return null;
   const sz = sizes(norm);
+  const sizeOk = (g) => !(sz.length && g.sizes.size && !sz.some((s) => g.sizes.has(s)));
+  const better = (g, b) => !b || g.count > b.count || (g.count === b.count && g.lastDate > b.lastDate);
   let best = null;
   for (const g of idx.list) {
-    if (!w.every((x) => g.words.has(x))) continue;
-    if (sz.length && g.sizes.size && !sz.some((s) => g.sizes.has(s))) continue;
-    if (!best || g.count > best.count || (g.count === best.count && g.lastDate > best.lastDate)) best = g;
+    if (w.every((x) => g.words.has(x)) && sizeOk(g) && better(g, best)) best = g;
   }
-  return best;
+  if (best) return { g: best, fuzzy: false };
+  // Nothing has exactly these words: allow small typing mistakes (fewest mistakes wins, then most bought).
+  let guess = null;
+  for (const g of idx.list) {
+    if (!sizeOk(g)) continue;
+    const fix = new Map();
+    let d = 0;
+    for (const x of w) {
+      const c = closestWord(x, g.words);
+      if (!c) { d = -1; break; }
+      d += c.d;
+      if (c.d) fix.set(x, c.word);
+    }
+    if (d <= 0) continue;
+    if (!guess || d < guess.d || (d === guess.d && better(g, guess.g))) guess = { g, d, fix };
+  }
+  return guess ? { g: guess.g, fuzzy: true, fix: guess.fix } : null;
+}
+
+/** The product a typed name most likely means (small typing mistakes allowed), or null. */
+export const matchProduct = (text, idx) => findProduct(text, idx)?.g || null;
+
+/**
+ * A typed name with its misspelled words written like the product you bought: "mozarella" -> "Mozzarella",
+ * "2 lapte si mozarela" keeps everything else as typed. null when nothing needs fixing.
+ */
+export function fixSpelling(text, idx) {
+  const m = findProduct(text, idx);
+  if (!m?.fuzzy) return null;
+  // How the product writes each word (with its accents), e.g. "mozzarella" -> "Mozzarella" or "MOZZARELLA".
+  const shown = new Map();
+  for (const tok of String(m.g.name).split(/[\s/,()-]+/)) { const n = normName(tok); if (n && !shown.has(n)) shown.set(n, tok); }
+  const out = String(text).split(/(\s+)/).map((tok) => {
+    const n = normName(tok);
+    const to = m.fix.get(n);
+    if (!to) return tok;
+    let word = shown.get(to) || to;
+    if (word === word.toUpperCase()) word = word.toLowerCase();               // receipts often SHOUT
+    const firstUp = tok[0] && tok[0] !== tok[0].toLowerCase();
+    return firstUp ? word[0].toUpperCase() + word.slice(1) : word.toLowerCase();
+  }).join('');
+  return out === text ? null : { name: out, product: m.g };
+}
+
+/**
+ * Suggestions while typing: products you bought (with prices) first, then other names you used (recipe
+ * ingredients, earlier list items). Names that start with the typed text come first, then names that contain it,
+ * then names that are only spelled a bit differently. Returns [{ name, product }], at most limit.
+ */
+export function suggestItems(text, idx, others = [], limit = 5) {
+  const q = normName(text);
+  const qw = words(q);
+  if (q.length < 2) return [];
+  const rank = (norm, ws) => {
+    if (norm.startsWith(q)) return 0;
+    if (ws.some((x) => x.startsWith(q))) return 1;
+    if (norm.includes(q)) return 2;
+    if (!qw.length) return -1;
+    // The last word may still be half typed: compare it with the start of each word.
+    const ok = qw.every((x, i) => {
+      const last = i === qw.length - 1;
+      return ws.some((y) => {
+        if (y === x || (last && y.startsWith(x))) return true;
+        const max = typosAllowed(x);
+        if (max && typoDistance(x, y, max) <= max) return true;
+        if (!last || x.length < 4) return false;
+        const most = Math.max(1, max);
+        return [x.length - 1, x.length, x.length + 1].some((n) => typoDistance(x, y.slice(0, n), most) <= most);
+      });
+    });
+    return ok ? 3 : -1;
+  };
+  const hits = [];
+  const seen = new Set();
+  if (idx) {
+    for (const g of idx.list) {
+      const r = rank(normName(g.name), [...g.words]);
+      const best = r < 0 ? Math.max(-1, ...[...g.norms].map((n) => rank(n, words(n)))) : r;
+      if (best >= 0) { hits.push({ name: g.name, product: g, r: best, i: hits.length }); seen.add(normName(g.name)); }
+    }
+  }
+  for (const name of others) {
+    const n = normName(name);
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    const r = rank(n, words(n));
+    if (r < 0 || (idx && findProduct(n, idx))) continue;   // a product you bought already stands for it (maybe spelled better)
+    hits.push({ name, product: null, r: r + 0.5, i: hits.length });
+  }
+  return hits.sort((a, b) => a.r - b.r || a.i - b.i).slice(0, limit).map(({ name, product }) => ({ name, product }));
 }
 
 /** Products whose name contains the typed text (for search and suggestions), most bought first. */
@@ -339,10 +479,11 @@ function amountFor(qty, g) {
  */
 export function estimateList(items, idx, today) {
   const rows = items.map((it) => {
-    const g = matchProduct(it.name, idx);
+    const m = findProduct(it.name, idx);
+    const g = m?.g;
     if (!g) return { id: it.id, g: null, est: null };
     const amount = amountFor(it.qty, g);
-    return { id: it.id, g, amount, est: r2(amount * g.lastPriced.unitPrice), hint: priceHint(g, today) };
+    return { id: it.id, g, fuzzy: m.fuzzy, amount, est: r2(amount * g.lastPriced.unitPrice), hint: priceHint(g, today) };
   });
   const priced = rows.filter((r) => r.g);
   const recent = (s) => daysBetween(s.latest.date, today) <= 180;

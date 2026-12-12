@@ -1,7 +1,7 @@
 // Shop › Shopping list: one list for the whole home, with what things cost last time and where they are cheaper.
 import { esc, todayISO, round2 } from '../util.js';
 import { emptyState } from '../ui.js';
-import { parseQuickAdd, estimateList, matchProduct } from '../shop/insights.js';
+import { parseQuickAdd, estimateList, findProduct, fixSpelling, suggestItems, priceHint } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
 import { insights, rm, n2, priceText, plural, CHECK_SVG, addToList, onList, openSheet, shareNote, budgetFor } from './shop-common.js';
 
@@ -11,7 +11,7 @@ function itemRow(it, est) {
   const sub = [it.qty, it.note].filter(Boolean).map(esc).join(' · ');
   let price = '';
   if (h && !it.done) {
-    price = `last ${priceText(h.last.unitPrice, h.unit)} at ${esc(h.last.store)}`;
+    price = `${e.fuzzy ? `≈ ${esc(e.g.name)} · ` : ''}last ${priceText(h.last.unitPrice, h.unit)} at ${esc(h.last.store)}`;
     if (h.cheaper) price += ` · <b class="good-text">${priceText(h.cheaper.unitPrice, h.unit)} at ${esc(h.cheaper.store)}</b>`;
   }
   const label = it.done ? `Put ${it.name} back on the list` : `Mark ${it.name} as bought`;
@@ -52,12 +52,11 @@ export function render(ctx) {
   const done = items.filter((x) => x.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
   const est = estimateList(open, ins.idx, ins.today);
   const low = [...ins.restock.due, ...ins.restock.soon].filter((e) => !onList(ctx, e.product, ins.idx)).slice(0, 12);
-  const names = ins.idx.list.slice(0, 250).map((g) => `<option value="${esc(g.name)}"></option>`).join('');
   return `<section class="stack">
     <form class="sl-add" id="sl-form" autocomplete="off">
-      <input id="sl-input" name="entry" placeholder="Add an item, e.g. 2 lapte" list="sl-names" enterkeyhint="done" maxlength="80" aria-label="Item to add">
+      <input id="sl-input" name="entry" placeholder="Add an item, e.g. 2 lapte" enterkeyhint="done" maxlength="80" aria-label="Item to add" autocapitalize="sentences" spellcheck="false">
       <button type="submit" class="btn primary">Add</button>
-      <datalist id="sl-names">${names}</datalist>
+      <div id="sl-suggest" class="sl-suggest" aria-live="polite" hidden></div>
     </form>
     ${low.length ? `<div class="stack tight"><h3 class="group-head"><span>Running low</span><a href="#/shop?s=restock">Reminders</a></h3>
       <div class="chips-scroll">${low.map((e) => `<button type="button" class="chip" data-action="sl-low" data-key="${esc(e.product.key)}">＋ ${esc(e.product.name)}</button>`).join('')}</div></div>` : ''}
@@ -73,25 +72,73 @@ export function render(ctx) {
   </section>`;
 }
 
-/** Adds what was typed in the box (or puts a bought item back on the list). */
-function addTyped(ctx, input) {
-  const text = input.value.trim();
-  if (!text) return;
-  const { name, qty } = parseQuickAdd(text);
-  if (!name) return;
+/** Names you used before that are not products from receipts: recipe ingredients and earlier list items. */
+function otherNames(ctx) {
+  const out = [];
+  for (const r of ctx.shop.all('recipes')) for (const line of r.ingredients || []) out.push(parseQuickAdd(line).name);
+  for (const it of ctx.shop.all('list')) out.push(it.name);
+  return out.filter(Boolean);
+}
+
+/** Shows suggestions under the box while typing: things you bought (with their last price) and names you used. */
+function showSuggestions(ctx, input) {
+  const box = document.getElementById('sl-suggest');
+  if (!box) return;
+  const { name } = parseQuickAdd(input.value);
+  const ins = insights(ctx);
+  const hits = name ? suggestItems(name, ins.idx, otherNames(ctx), 6) : [];
+  // Nothing to suggest when the box already says exactly that.
+  const useful = hits.filter((h) => normName(h.name) !== normName(name) || hits.length > 1);
+  box.hidden = !useful.length;
+  box.innerHTML = useful.length ? `<span class="sl-suggest-label">Tap to add:</span>${useful.map((h) => {
+    const p = h.product && priceHint(h.product, ins.today);
+    const price = p ? ` <small>${priceText(p.last.unitPrice, h.product.unit)}</small>` : '';
+    return `<button type="button" class="chip" data-action="sl-pick" data-name="${esc(h.name)}" data-key="${esc(h.product?.key || '')}">＋ ${esc(h.name)}${price}</button>`;
+  }).join('')}` : '';
+}
+
+/** Adds a name to the list (or puts a bought item back). Returns the item, or null when it is already there. */
+function addName(ctx, name, qty) {
   const same = ctx.shop.all('list').find((x) => normName(x.name) === normName(name));
-  if (same && !same.done) { ctx.toast(`${same.name} is already on the list`); input.select(); return; }
-  if (same) ctx.shop.patch('list', same.id, { done: false, doneAt: 0, qty: qty || same.qty, added: Date.now() });
-  else ctx.shop.put('list', { name, qty, note: '', done: false, added: Date.now(), src: '' });
-  input.value = '';
+  if (same && !same.done) { ctx.toast(`${same.name} is already on the list`); return null; }
+  if (same) return ctx.shop.patch('list', same.id, { done: false, doneAt: 0, qty: qty || same.qty, added: Date.now() });
+  return ctx.shop.put('list', { name, qty, note: '', done: false, added: Date.now(), src: '' });
+}
+
+function afterAdd(ctx) {
+  const input = document.getElementById('sl-input');
+  if (input) input.value = '';
   ctx.render();
   document.getElementById('sl-input')?.focus();   // keep the keyboard open for the next item
 }
 
+/**
+ * Adds what was typed in the box (or puts a bought item back on the list). A small typing mistake in the name of
+ * something you bought before is fixed ("mozarella" -> "Mozzarella"), with Undo to keep it as typed.
+ */
+function addTyped(ctx, input) {
+  const text = input.value.trim();
+  if (!text) return;
+  const { name: typed, qty } = parseQuickAdd(text);
+  if (!typed) return;
+  const fix = fixSpelling(typed, insights(ctx).idx);
+  const name = fix ? fix.name : typed;
+  const it = addName(ctx, name, qty);
+  if (!it) { input.select(); return; }
+  if (fix) {
+    ctx.toast(`Added ${name} (you typed “${typed}”)`, { undo: () => {
+      if (ctx.shop.get('list', it.id)) ctx.shop.patch('list', it.id, { name: typed });
+    } });
+  }
+  afterAdd(ctx);
+}
+
 function openEdit(ctx, it) {
   const ins = insights(ctx);
-  const g = matchProduct(it.name, ins.idx);
-  const info = g ? `<p class="hint left">Bought ${plural(g.count, 'time')} · last ${priceText(g.lastPriced.unitPrice, g.unit)} at ${esc(g.lastPriced.store)}.
+  const m = findProduct(it.name, ins.idx);
+  const g = m?.g;
+  const fix = m?.fuzzy ? fixSpelling(it.name, ins.idx) : null;
+  const info = g ? `<p class="hint left">${m.fuzzy ? `Looks like <b>${esc(g.name)}</b>. ` : ''}Bought ${plural(g.count, 'time')} · last ${priceText(g.lastPriced.unitPrice, g.unit)} at ${esc(g.lastPriced.store)}.
     <a href="#/shop?s=prices&amp;p=${encodeURIComponent(g.key)}">See prices</a></p>` : '';
   openSheet({
     title: 'Edit item',
@@ -101,6 +148,7 @@ function openEdit(ctx, it) {
         <label class="field"><span>Note</span><input name="note" value="${esc(it.note || '')}" maxlength="80" placeholder="e.g. the big pack" autocomplete="off"></label>
       </div>${info}`,
     del: 'Delete',
+    extra: fix ? [{ label: `Use “${fix.name}”`, onClick(f) { ctx.shop.patch('list', it.id, { name: fix.name, qty: f.qty.value.trim(), note: f.note.value.trim() }); } }] : [],
     onSubmit(f, showError) {
       const name = f.name.value.trim();
       if (!name) { showError('Add the item name'); return false; }
@@ -117,13 +165,21 @@ function openEdit(ctx, it) {
 
 export function mount(root, ctx) {
   const form = root.querySelector('#sl-form');
-  if (form) form.addEventListener('submit', (e) => { e.preventDefault(); addTyped(ctx, form.elements.entry); });   // (not “item”: that name is taken by elements.item())
+  if (!form) return;
+  const input = form.elements.entry;   // (not “item”: that name is taken by elements.item())
+  form.addEventListener('submit', (e) => { e.preventDefault(); addTyped(ctx, input); });
+  input.addEventListener('input', () => showSuggestions(ctx, input));
 }
 
 export const actions = {
   'sl-toggle'(el, ctx) {
     const it = ctx.shop.get('list', el.dataset.id);
     if (it) ctx.shop.patch('list', it.id, { done: !it.done, doneAt: it.done ? 0 : Date.now() });
+  },
+  'sl-pick'(el, ctx) {
+    const input = document.getElementById('sl-input');
+    const { qty } = parseQuickAdd(input?.value || '');
+    if (addName(ctx, el.dataset.name, qty)) afterAdd(ctx);
   },
   'sl-edit'(el, ctx) { const it = ctx.shop.get('list', el.dataset.id); if (it) openEdit(ctx, it); },
   'sl-clear'(el, ctx) {

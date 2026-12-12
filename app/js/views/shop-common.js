@@ -1,7 +1,7 @@
 // Pieces shared by the sections of the Shop page.
 import { esc, money, todayISO } from '../util.js';
 import { GUIDE } from '../script.js';
-import { purchasesFrom, buildProducts, findAlerts, restockPlan, budgetSummary, matchProduct } from '../shop/insights.js';
+import { purchasesFrom, buildProducts, findAlerts, restockPlan, budgetSummary, matchProduct, fixSpelling } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
 
 export const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? '' : (Math.round(Number(v) * 100) / 100).toFixed(2));
@@ -41,9 +41,11 @@ export function onList(ctx, nameOrProduct, idx = insights(ctx).idx) {
 
 /**
  * Adds a typed name or a product to the shopping list, unless it is already there to buy. Something bought earlier
- * (ticked) with the same name goes back on the list instead of being added twice. Returns the item, or null.
+ * (ticked) with the same name goes back on the list instead of being added twice. A small typing mistake in the name of
+ * something bought before is fixed. Returns the item, or null.
  */
 export function addToList(ctx, { name, qty = '', note = '', src = '', product = null }) {
+  if (!product) name = fixSpelling(name, insights(ctx).idx)?.name || name;   // "Mozarella" from a recipe -> "Mozzarella" you bought
   if (onList(ctx, name) || (product && onList(ctx, product))) return null;
   const norm = normName(name);
   const bought = ctx.shop.all('list').find((x) => x.done && normName(x.name) === norm);

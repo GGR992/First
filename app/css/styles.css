@@ -557,6 +557,11 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 
 /* shopping list */
 .sl-add { display: flex; gap: 8px; position: sticky; top: calc(var(--hdr, 100px) + 6px); z-index: 4; padding: 8px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line); }
+.sl-add { flex-wrap: wrap; }
+.sl-suggest { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sl-suggest[hidden] { display: none; }
+.sl-suggest-label { font-size: 12.5px; color: var(--muted); }
+.sl-suggest .chip small { color: var(--muted); margin-left: 4px; }
 .sl-add input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); font-size: 16px; }
 .sl-add input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 .sl-list, .rs-list, .ml-meals, .ml-recipes, .pr-alerts, .pr-links, .pr-list, .pr-pick, .wk-list, .rs-lines, .pr-names { list-style: none; margin: 0; padding: 0; }

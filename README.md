@@ -37,7 +37,7 @@ The button at the top left switches between six sections. The app remembers the 
 
 | Section | What it does |
 |---|---|
-| 🛒 **Shopping list** | One list for both phones. Type `2 lapte` or `bread 500g` and press **Add**. Tap the circle when it is in the cart. Each item shows the last price you paid and where it was cheaper, plus an estimate of the whole list. **Running low** suggests things you usually buy. Saving a receipt ticks what you bought. |
+| 🛒 **Shopping list** | One list for both phones. Type `2 lapte` or `bread 500g` and press **Add**. While you type, it suggests things you bought before (with their last price) and ingredients from your recipes, even with a small typo: `mozar` suggests **Mozzarella**. A small typo in something you bought before is fixed when you add it (`mozarella` → `Mozzarella`, with Undo), and an item that is still spelled differently gets its price anyway (shown as `≈ Mozzarella`). Tap the circle when it is in the cart. Each item shows the last price you paid and where it was cheaper, plus an estimate of the whole list. **Running low** suggests things you usually buy. Saving a receipt ticks what you bought. |
 | 🧾 **Receipts** | Add a receipt and the items and prices are read for you (see below). Optionally the total is also added to the budget as an expense. |
 | 🍽️ **Meal planner** | Plan the week's meals with their ingredients, save favourites as recipes, and put the ingredients on the shopping list with one tap. |
 | 🔔 **Restock reminders** | Learns how often you buy something (after it was bought on 3 different days) and reminds you when it is probably running out. Snooze or stop any reminder. |

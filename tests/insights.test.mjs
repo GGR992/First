@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { normName } from '../app/js/receipts/names.js';
 import {
   weekStart, weekDays, daysInMonth, addDays, daysBetween, words, sizes, parseQuickAdd, readQty,
-  purchasesFrom, buildProducts, matchProduct, searchProducts, priceHint, findAlerts, suggestLinks,
+  purchasesFrom, buildProducts, matchProduct, findProduct, fixSpelling, suggestItems, typoDistance, searchProducts, priceHint, findAlerts, suggestLinks,
   restockPlan, estimateList, budgetSummary,
 } from '../app/js/shop/insights.js';
 
@@ -110,6 +110,46 @@ test('matching what people type to products', () => {
   assert.equal(matchProduct('lapte 1,5%', idx), null, 'a different size is a different product');
   assert.equal(matchProduct('ciocolata', idx), null);
   assert.deepEqual(searchProducts(idx, 'ban').map((g) => g.key).sort(), ['banane', 'banane cal. 1']);
+});
+
+test('typing mistakes: a missing, extra or swapped letter; a wrong letter only in long words', () => {
+  assert.equal(typoDistance('mozarella', 'mozzarella'), 1);
+  assert.equal(typoDistance('lpate', 'lapte'), 1, 'two letters swapped');
+  assert.equal(typoDistance('casacval', 'cascaval'), 1);
+  assert.ok(typoDistance('ceapa', 'ceafa') > 1, 'a wrong letter in a short word is another word');
+  assert.equal(typoDistance('ciocolata', 'ciocolato'), 1, 'a wrong letter in a long word is a typo');
+});
+
+test('matching names with small typing mistakes, and fixing them', () => {
+  const p = [...purchases, ...purchasesFrom([{ id: 'rc_x', date: '2026-11-20', store: 'Sezamo' }],
+    [['rc_x', 1, 'Mozzarella', normName('Mozzarella'), 1, 'buc', 5.57, 5.57], ['rc_x', 2, 'Ceafa porc', normName('Ceafa porc'), 1, 'kg', 25, 25]])];
+  const ix = buildProducts(p);
+  const m = findProduct('Mozarella', ix);
+  assert.equal(m.g.name, 'Mozzarella');
+  assert.equal(m.fuzzy, true);
+  assert.equal(findProduct('Mozzarella', ix).fuzzy, false);
+  assert.equal(matchProduct('lpate', ix).key, normName('Lapte UHT 3,5% 1L'));
+  assert.equal(matchProduct('ceapa', ix), null, 'onions are not pork neck');
+  assert.equal(matchProduct('lapte 1,5%', ix), null, 'sizes still have to match');
+  assert.equal(fixSpelling('Mozarella', ix).name, 'Mozzarella');
+  assert.equal(fixSpelling('mozarela', ix).name, 'mozzarella', 'keeps lower case as typed');
+  assert.equal(fixSpelling('Mozzarella', ix), null, 'nothing to fix');
+  assert.equal(fixSpelling('lapte', ix), null);
+  const est = estimateList([{ id: 'a', name: 'Mozarella', qty: '' }], ix, TODAY);
+  assert.equal(est.byId.get('a').est, 5.57, 'a misspelled item still gets a price');
+  assert.equal(est.byId.get('a').fuzzy, true);
+});
+
+test('suggestions while typing: bought products first, typos allowed, misspelled names left out', () => {
+  const p = [...purchases, ...purchasesFrom([{ id: 'rc_y', date: '2026-11-20', store: 'Lidl' }],
+    [['rc_y', 1, 'Mozzarella', normName('Mozzarella'), 1, 'buc', 4.49, 4.49]])];
+  const ix = buildProducts(p);
+  const names = (q, others) => suggestItems(q, ix, others).map((x) => x.name);
+  assert.deepEqual(names('moz', ['Mozarella', 'Ciuperci']), ['Mozzarella'], 'the recipe’s “Mozarella” is the same thing');
+  assert.deepEqual(names('mozar'), ['Mozzarella'], 'half typed, with a letter missing');
+  assert.deepEqual(names('ciup', ['Ciuperci conserva']), ['Ciuperci conserva'], 'names from recipes count too');
+  assert.ok(names('casc').includes('Cascaval Delaco 400g'));
+  assert.deepEqual(names('m'), [], 'one letter is too little');
 });
 
 test('price hint: last price and a cheaper shop', () => {
