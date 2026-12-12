@@ -3,7 +3,7 @@ import { esc, todayISO } from '../util.js';
 import { weekStart, weekDays, addDays, parseIngredient } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
 import { mealsToRevisit, agoText } from '../shop/meals.js';
-import { openSheet, shareNote, addToList, plural, undoAdds, listSnapshot } from './shop-common.js';
+import { openSheet, shareNote, addToList, onList, plural, undoAdds, listSnapshot } from './shop-common.js';
 
 const SLOTS = [
   { id: 'breakfast', label: 'Breakfast', head: 'Breakfast', icon: '🍳' },
@@ -82,26 +82,65 @@ export function render(ctx) {
 
 /* ---------- ingredients onto the shopping list ---------- */
 
-/** Puts the ingredients of these meals on the list (skipping what is already there). Undo-able. */
+/**
+ * Asks which ingredients of these meals to put on the list (some may already be in the pantry), then adds the ticked
+ * ones (skipping what is already there). Undo-able.
+ */
 function listMeals(ctx, meals) {
+  const rows = [];
+  for (const m of meals) {
+    for (const line of m.ingredients || []) {
+      const { name, qty } = parseIngredient(line);
+      if (name) rows.push({ meal: m, line, name, qty, there: Boolean(onList(ctx, name)) });
+    }
+  }
+  if (!rows.length) { ctx.toast('No ingredients to add'); return; }
+  const groups = meals.filter((m) => rows.some((r) => r.meal === m));
+  const box = (r, i) => `<label class="opt-row ml-ing${r.there ? ' there' : ''}"><input type="checkbox" name="ing" value="${i}" ${r.there ? 'disabled' : 'checked'}>
+    <span>${esc(r.line)}${r.there ? ' <small>already on the list</small>' : ''}</span></label>`;
+  const { form } = openSheet({
+    title: 'Which ingredients do you need?',
+    body: `<p class="hint left">Untick what you already have at home. Only the ticked ones go on the shopping list.</p>
+      <div class="ml-ing-tools"><button type="button" class="chip" data-all="1">Tick all</button><button type="button" class="chip" data-all="0">Untick all</button></div>
+      ${groups.map((m) => `<fieldset class="ml-ing-group"><legend>${esc(m.name)} <small>${dayLabel(m.date, { weekday: 'short', day: 'numeric', month: 'short' })}</small></legend>
+        ${rows.map((r, i) => (r.meal === m ? box(r, i) : '')).join('')}</fieldset>`).join('')}`,
+    submit: 'Add to the list',
+    onSubmit(f) {
+      const picked = [...form.querySelectorAll('input[name="ing"]:checked')].map((x) => rows[Number(x.value)]);
+      addRows(ctx, picked, groups);
+      return true;
+    },
+  });
+  const submit = form.querySelector('button[type="submit"]');
+  const count = () => {
+    const n = form.querySelectorAll('input[name="ing"]:checked').length;
+    submit.textContent = n ? `Add ${plural(n, 'item')} to the list` : 'Add nothing (I have everything)';
+  };
+  form.addEventListener('change', count);
+  form.querySelectorAll('[data-all]').forEach((b) => b.addEventListener('click', () => {
+    form.querySelectorAll('input[name="ing"]:not(:disabled)').forEach((x) => { x.checked = b.dataset.all === '1'; });
+    count();
+  }));
+  count();
+}
+
+/** Adds the chosen ingredient rows and marks the meals as done (their ingredients are sorted out). */
+function addRows(ctx, picked, meals) {
   const added = [], flagged = [];
   const before = listSnapshot(ctx);
   let skipped = 0;
   ctx.shop.batch(() => {
-    for (const m of meals) {
-      for (const line of m.ingredients || []) {
-        const { name, qty } = parseIngredient(line);
-        const it = name && addToList(ctx, { name, qty, note: `for ${m.name}`, src: 'meal' });
-        if (it) added.push(it.id); else skipped++;
-      }
-      if (!m.listed) { ctx.shop.patch('meals', m.id, { listed: true }); flagged.push(m.id); }
+    for (const r of picked) {
+      const it = addToList(ctx, { name: r.name, qty: r.qty, note: `for ${r.meal.name}`, src: 'meal' });
+      if (it) added.push(it.id); else skipped++;
     }
+    for (const m of meals) if (!m.listed) { ctx.shop.patch('meals', m.id, { listed: true }); flagged.push(m.id); }
   });
   const undo = () => ctx.shop.batch(() => {
     undoAdds(ctx, before, added);
     flagged.forEach((id) => ctx.shop.patch('meals', id, { listed: false }));
   });
-  if (!added.length) ctx.toast(skipped ? 'Everything is already on the list' : 'No ingredients to add');
+  if (!added.length) ctx.toast(skipped ? 'Everything is already on the list' : 'Nothing added: you have everything', { undo });
   else ctx.toast(`Added ${plural(added.length, 'item')} to the list${skipped ? ` (${skipped} already there)` : ''}`, { undo });
 }
 
@@ -124,7 +163,7 @@ function openMeal(ctx, meal, defaults = {}) {
       <label class="field"><span>Ingredients <small>(one per line, e.g. “500 g minced meat”)</small></span>
         <textarea name="ingredients" rows="5" maxlength="3000">${esc((m.ingredients || []).join('\n'))}</textarea></label>
       <label class="opt-row"><input type="checkbox" name="remember" ${known ? '' : 'checked'}><span data-remember>${known ? 'Update the saved recipe' : 'Save as a recipe for next time'}</span></label>
-      <label class="opt-row"><input type="checkbox" name="tolist" ${m.listed ? 'disabled' : ''}><span>${m.listed ? '✓ The ingredients are on the shopping list' : 'Put the ingredients on the shopping list'}</span></label>`,
+      <label class="opt-row"><input type="checkbox" name="tolist" ${m.listed ? 'disabled' : ''}><span>${m.listed ? '✓ The ingredients are on the shopping list' : 'Put the ingredients on the shopping list (you choose which)'}</span></label>`,
     submit: editing ? 'Save' : 'Add to the plan',
     del: editing ? 'Delete' : '',
     focus: editing ? '' : 'name',

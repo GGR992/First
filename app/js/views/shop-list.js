@@ -33,7 +33,7 @@ function estimateCard(ctx, est, count) {
   let fit = '';
   if (b.cfg.set && b.sum.thisWeek) {
     const left = round2(b.sum.thisWeek.allowance - b.sum.thisWeek.spent);
-    fit = left <= 0 ? `<p class="sl-fit bad-text">This week's grocery budget is used up.</p>`
+    fit = left <= 0 ? `<p class="sl-fit bad-text">This week's grocery budget is used up: you already spent ${rm(b.sum.thisWeek.spent)} (${b.sum.used === 'receipts' ? 'saved receipts' : 'grocery expenses'}) of its ${rm(b.sum.thisWeek.allowance)} share. The items on this list are not counted until you buy them.</p>`
       : `<p class="sl-fit ${left >= est.total ? 'good-text' : 'warn-text'}">${left >= est.total ? '✓' : '⚠'} ${rm(left)} left in this week's grocery budget.</p>`;
   }
   return `<div class="card sl-estimate">
