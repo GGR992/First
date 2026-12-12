@@ -2,13 +2,14 @@
 import { esc, todayISO } from '../util.js';
 import { weekStart, weekDays, addDays, parseIngredient } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
+import { mealsToRevisit, agoText } from '../shop/meals.js';
 import { openSheet, shareNote, addToList, plural, undoAdds, listSnapshot } from './shop-common.js';
 
 const SLOTS = [
-  { id: 'breakfast', label: 'Breakfast', icon: '🍳' },
-  { id: 'lunch', label: 'Lunch', icon: '🥪' },
-  { id: 'dinner', label: 'Dinner', icon: '🍽️' },
-  { id: 'snack', label: 'Snack', icon: '🍎' },
+  { id: 'breakfast', label: 'Breakfast', head: 'Breakfast', icon: '🍳' },
+  { id: 'lunch', label: 'Lunch', head: 'Lunch', icon: '🥪' },
+  { id: 'dinner', label: 'Dinner', head: 'Dinner', icon: '🍽️' },
+  { id: 'snack', label: 'Snack', head: 'Snacks', icon: '🍎' },
 ];
 const SLOT = new Map(SLOTS.map((s, i) => [s.id, { ...s, i }]));
 let week = null;                      // Monday of the week shown (null: this week)
@@ -20,25 +21,31 @@ const linesOf = (text) => String(text || '').split('\n').map((s) => s.trim()).fi
 const recipeNamed = (ctx, name) => ctx.shop.all('recipes').find((r) => normName(r.name) === normName(name)) || null;
 const mealsIn = (ctx, mon) => { const end = addDays(mon, 6); return ctx.shop.all('meals').filter((m) => m.date >= mon && m.date <= end); };
 
-/* ---------- the week ---------- */
+/* ---------- the week: a table, days down the side and the meals across ---------- */
 
-function mealRow(m) {
-  const s = SLOT.get(m.slot) || SLOT.get('dinner');
-  const n = m.ingredients?.length || 0;
-  return `<li><button type="button" class="ml-meal" data-action="ml-edit" data-id="${esc(m.id)}">
-    <span class="ml-ico" aria-hidden="true">${s.icon}</span>
-    <span class="ml-main"><span class="ml-name">${esc(m.name)}</span>
-      <small>${s.label}${n ? ` · ${plural(n, 'ingredient')}` : ''}${m.listed ? ' · <span class="good-text">✓ on the list</span>' : ''}</small></span>
-  </button></li>`;
+function mealChip(m) {
+  return `<button type="button" class="ml-chip${m.listed ? ' listed' : ''}" data-action="ml-edit" data-id="${esc(m.id)}"
+    title="${esc(m.name)}${m.listed ? ' (ingredients on the list)' : ''}"><span>${esc(m.name)}${m.listed ? '<span class="good-text" aria-label="ingredients on the list"> ✓</span>' : ''}</span></button>`;
 }
 
-function dayBlock(d, meals, today) {
-  meals.sort((a, b) => (SLOT.get(a.slot)?.i ?? 9) - (SLOT.get(b.slot)?.i ?? 9));
-  return `<div class="ml-day${d === today ? ' today' : ''}${d < today ? ' past' : ''}">
-    <div class="ml-day-head"><b>${dayLabel(d)}</b>${d === today ? '<span class="count">Today</span>' : ''}
-      <button type="button" class="icon-btn sm ml-add" data-action="ml-add" data-date="${d}" aria-label="Plan a meal on ${dayLabel(d)}">＋</button></div>
-    ${meals.length ? `<ul class="ml-meals">${meals.map(mealRow).join('')}</ul>` : ''}
-  </div>`;
+function dayRow(d, meals, today) {
+  const cls = [d === today && 'today', d < today && 'past'].filter(Boolean).join(' ');
+  const cells = SLOTS.map((s) => {
+    const here = meals.filter((m) => (SLOT.has(m.slot) ? m.slot : 'dinner') === s.id);
+    const add = `<button type="button" class="ml-cell-add${here.length ? ' more' : ''}" data-action="ml-add" data-date="${d}" data-slot="${s.id}"
+      aria-label="Plan ${s.label.toLowerCase()} on ${dayLabel(d)}">＋</button>`;
+    return `<td>${here.map(mealChip).join('')}${add}</td>`;
+  }).join('');
+  return `<tr${cls ? ` class="${cls}"` : ''}><th scope="row"><span class="ml-wd">${dayLabel(d, { weekday: 'short' })}</span>
+    <span class="ml-dn">${dayLabel(d, { day: 'numeric' })}</span>${d === today ? '<span class="ml-today">Today</span>' : ''}</th>${cells}</tr>`;
+}
+
+function weekTable(days, meals, today) {
+  return `<div class="card flush ml-week"><table class="ml-table">
+    <colgroup><col class="ml-col-day">${SLOTS.map(() => '<col>').join('')}</colgroup>
+    <thead><tr><th scope="col" aria-label="Day"></th>${SLOTS.map((s) => `<th scope="col"><span aria-hidden="true">${s.icon}</span>${s.head}</th>`).join('')}</tr></thead>
+    <tbody>${days.map((d) => dayRow(d, meals.filter((m) => m.date === d), today)).join('')}</tbody>
+  </table></div>`;
 }
 
 function recipesCard(ctx) {
@@ -66,7 +73,7 @@ export function render(ctx) {
       <button type="button" class="icon-btn" data-action="ml-week" data-step="1" aria-label="Next week">›</button>
     </div>
     ${unlisted.length ? `<button type="button" class="btn primary block" data-action="ml-list-week">＋ Put the ingredients of ${plural(unlisted.length, 'meal')} on the list</button>` : ''}
-    <div class="card flush ml-week">${days.map((d) => dayBlock(d, meals.filter((m) => m.date === d), today)).join('')}</div>
+    ${weekTable(days, meals, today)}
     ${!meals.length && before.length ? `<button type="button" class="btn block" data-action="ml-copy-week">Copy last week’s ${plural(before.length, 'meal')}</button>` : ''}
     ${recipesCard(ctx)}
     ${shareNote(ctx, 'the meal plan')}
@@ -112,6 +119,7 @@ function openMeal(ctx, meal, defaults = {}) {
         <label class="field"><span>Meal</span><select name="slot">${SLOTS.map((s) => `<option value="${s.id}" ${s.id === m.slot ? 'selected' : ''}>${s.label}</option>`).join('')}</select></label>
       </div>
       <label class="field"><span>What</span><input name="name" value="${esc(m.name)}" list="ml-recipe-names" maxlength="80" placeholder="e.g. Chicken soup" required autocomplete="off"></label>
+      ${editing ? '' : '<div class="ml-suggest" data-suggest hidden></div>'}
       <datalist id="ml-recipe-names">${recipes.map((r) => `<option value="${esc(r.name)}"></option>`).join('')}</datalist>
       <label class="field"><span>Ingredients <small>(one per line, e.g. “500 g minced meat”)</small></span>
         <textarea name="ingredients" rows="5" maxlength="3000">${esc((m.ingredients || []).join('\n'))}</textarea></label>
@@ -146,12 +154,35 @@ function openMeal(ctx, meal, defaults = {}) {
   });
   // Choosing a saved recipe fills in its ingredients.
   const f = form.elements;
-  f.name.addEventListener('change', () => {
+  const nameChanged = () => {
     const r = recipeNamed(ctx, f.name.value);
     form.querySelector('[data-remember]').textContent = r ? 'Update the saved recipe' : 'Save as a recipe for next time';
     f.remember.checked = !r;
     if (r && !f.ingredients.value.trim()) f.ingredients.value = (r.ingredients || []).join('\n');
+  };
+  f.name.addEventListener('change', nameChanged);
+  if (editing) return;
+
+  // "Haven't had it in a while": meals from before (and saved recipes) to bring back, tap one to fill it in.
+  const box = form.querySelector('[data-suggest]');
+  let picks = [];
+  const showSuggestions = () => {
+    picks = f.name.value.trim() ? [] : mealsToRevisit({ meals: ctx.shop.all('meals'), recipes, today: todayISO(), slot: f.slot.value });
+    box.hidden = !picks.length;
+    box.innerHTML = picks.length ? `<span class="ml-suggest-head">💡 Haven't had it in a while</span>
+      <div class="chips-wrap">${picks.map((p, i) => `<button type="button" class="chip ml-pick" data-pick="${i}">${esc(p.name)} <small>${agoText(p.ago)}</small></button>`).join('')}</div>` : '';
+  };
+  box.addEventListener('click', (e) => {
+    const p = picks[Number(e.target.closest('[data-pick]')?.dataset.pick)];
+    if (!p) return;
+    f.name.value = p.name;
+    f.ingredients.value = (p.ingredients || []).join('\n');
+    nameChanged();
+    showSuggestions();
   });
+  f.name.addEventListener('input', showSuggestions);
+  f.slot.addEventListener('change', showSuggestions);
+  showSuggestions();
 }
 
 function openRecipe(ctx, r) {
@@ -192,7 +223,7 @@ export const actions = {
     if (week === thisMonday()) week = null;
     ctx.render();
   },
-  'ml-add'(el, ctx) { openMeal(ctx, null, { date: el.dataset.date }); },
+  'ml-add'(el, ctx) { openMeal(ctx, null, { date: el.dataset.date, slot: el.dataset.slot }); },
   'ml-edit'(el, ctx) { const m = ctx.shop.get('meals', el.dataset.id); if (m) openMeal(ctx, m); },
   'ml-list-week'(el, ctx) {
     const today = todayISO();

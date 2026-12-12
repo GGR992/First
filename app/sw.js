@@ -6,7 +6,7 @@ const VENDOR = 'budget-vendor-v1';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
   'js/app.js', 'js/util.js', 'js/store.js', 'js/stats.js', 'js/charts.js', 'js/ui.js', 'js/csv.js', 'js/sync.js', 'js/people-editor.js',
-  'js/script.js', 'js/receipts-store.js', 'js/shop-store.js', 'js/shop/insights.js',
+  'js/script.js', 'js/receipts-store.js', 'js/shop-store.js', 'js/shop/insights.js', 'js/shop/meals.js',
   'js/views/home.js', 'js/views/current.js', 'js/views/add.js', 'js/views/stats.js', 'js/views/history.js', 'js/views/settings.js', 'js/views/welcome.js',
   'js/views/shop.js', 'js/views/shop-common.js', 'js/views/shop-receipts.js', 'js/views/shop-list.js', 'js/views/shop-meals.js',
   'js/views/shop-restock.js', 'js/views/shop-budget.js', 'js/views/shop-prices.js',
