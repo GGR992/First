@@ -126,7 +126,17 @@ function renderBackground() {
   if (isEditing()) { renderPending = true; return; }
   render({ keepTyping: true });
 }
-document.addEventListener('focusout', () => setTimeout(() => { if (renderPending && !isEditing()) { renderPending = false; render({ keepTyping: true }); } }, 150));
+// Leaving a box by tapping something (a search result, a button) must not redraw the page under the finger,
+// or that tap is lost: wait until the finger or mouse is lifted and the tap has done its job.
+let pointerDown = false;
+const renderLater = () => setTimeout(() => {
+  if (renderPending && !isEditing() && !pointerDown) { renderPending = false; render({ keepTyping: true }); }
+}, 150);
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+const pointerEnd = () => { pointerDown = false; renderLater(); };
+document.addEventListener('pointerup', pointerEnd, true);
+document.addEventListener('pointercancel', pointerEnd, true);
+document.addEventListener('focusout', renderLater);
 let wasConnected = false;
 store.onSync(() => {
   renderSync();
