@@ -1,9 +1,9 @@
 // Shop › Shopping list: one list for the whole home, with what things cost last time and where they are cheaper.
 import { esc, todayISO, round2 } from '../util.js';
 import { emptyState } from '../ui.js';
-import { parseQuickAdd, estimateList, findProduct, fixSpelling, suggestItems, priceHint } from '../shop/insights.js';
+import { parseQuickAdd, estimateList, findProduct, fixSpelling, suggestItems, priceHint, searchProducts } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
-import { insights, rm, n2, priceText, plural, CHECK_SVG, addToList, onList, openSheet, shareNote, budgetFor } from './shop-common.js';
+import { insights, rm, n2, priceText, plural, CHECK_SVG, addToList, onList, openSheet, shareNote, budgetFor, saveAlias } from './shop-common.js';
 
 function itemRow(it, est) {
   const e = est?.byId.get(it.id);
@@ -11,7 +11,7 @@ function itemRow(it, est) {
   const sub = [it.qty, it.note].filter(Boolean).map(esc).join(' · ');
   let price = '';
   if (h && !it.done) {
-    price = `${e.fuzzy ? `≈ ${esc(e.g.name)} · ` : ''}last ${priceText(h.last.unitPrice, h.unit)} at ${esc(h.last.store)}`;
+    price = `${e.fuzzy ? `≈ ${esc(e.g.name)} · ` : e.alias ? `${esc(e.g.name)} · ` : ''}last ${priceText(h.last.unitPrice, h.unit)} at ${esc(h.last.store)}`;
     if (h.cheaper) price += ` · <b class="good-text">${priceText(h.cheaper.unitPrice, h.unit)} at ${esc(h.cheaper.store)}</b>`;
   }
   const label = it.done ? `Put ${it.name} back on the list` : `Mark ${it.name} as bought`;
@@ -138,9 +138,10 @@ function openEdit(ctx, it) {
   const m = findProduct(it.name, ins.idx);
   const g = m?.g;
   const fix = m?.fuzzy ? fixSpelling(it.name, ins.idx) : null;
-  const info = g ? `<p class="hint left">${m.fuzzy ? `Looks like <b>${esc(g.name)}</b>. ` : ''}Bought ${plural(g.count, 'time')} · last ${priceText(g.lastPriced.unitPrice, g.unit)} at ${esc(g.lastPriced.store)}.
-    <a href="#/shop?s=prices&amp;p=${encodeURIComponent(g.key)}">See prices</a></p>` : '';
-  openSheet({
+  const pick = ins.idx.list.length ? `<button type="button" class="btn sm sl-pick-product" id="sl-pick-product">${g ? 'Wrong product? Pick the right one…' : 'Which product is it? Pick it from your receipts…'}</button>` : '';
+  const info = (g ? `<p class="hint left">${m.fuzzy ? `Looks like <b>${esc(g.name)}</b>. ` : m.alias ? `Your name for <b>${esc(g.name)}</b>. ` : ''}Bought ${plural(g.count, 'time')} · last ${priceText(g.lastPriced.unitPrice, g.unit)} at ${esc(g.lastPriced.store)}.
+    <a href="#/shop?s=prices&amp;p=${encodeURIComponent(g.key)}">See prices</a></p>` : '') + pick;
+  const { form } = openSheet({
     title: 'Edit item',
     body: `<label class="field"><span>Item</span><input name="name" value="${esc(it.name)}" maxlength="80" required autocomplete="off"></label>
       <div class="row2">
@@ -161,6 +162,44 @@ function openEdit(ctx, it) {
       return true;
     },
   });
+  form.querySelector('#sl-pick-product')?.addEventListener('click', () => {
+    const name = form.elements.name.value.trim() || it.name;
+    if (name !== it.name) ctx.shop.patch('list', it.id, { name });
+    pickFor(ctx, name);
+  });
+}
+
+/**
+ * "Which product is it?": search the products from your receipts and pick one. The name on the list is remembered
+ * as your name for that product, so next time it is found by itself (with its price).
+ */
+function pickFor(ctx, name) {
+  const idx = insights(ctx).idx;
+  const { form, close } = openSheet({
+    title: `Which product is “${name}”?`,
+    body: `<label class="field"><span>Search the products you bought</span><input name="q" type="search" autocomplete="off" placeholder="e.g. rosii, pas"></label>
+      <ul class="pr-pick" id="sl-pick-list"></ul>
+      <p class="hint left">“${esc(name)}” will be remembered as your name for it. You can see and remove your names on the product’s page under Prices.</p>`,
+    submit: 'Cancel',
+    onSubmit: () => true,
+    focus: 'q',
+  });
+  const list = form.querySelector('#sl-pick-list');
+  form.elements.q.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  const fill = () => {
+    const q = form.elements.q.value;
+    const hits = (q.trim() ? searchProducts(idx, q, 30) : idx.list.slice(0, 30));
+    list.innerHTML = hits.length ? hits.map((x) => `<li><button type="button" class="pr-open" data-key="${esc(x.key)}"><span class="pr-name">${esc(x.name)}</span>
+      <small>${x.stores.map((st) => esc(st.store)).join(', ')} · ${priceText(x.stores[0].latest.unitPrice, x.unit)}</small></button></li>`).join('') : '<li class="hint">No product matches. Try a shorter word.</li>';
+  };
+  form.elements.q.addEventListener('input', fill);
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-key]');
+    const g = b && idx.byKey.get(b.dataset.key);
+    if (!g) return;
+    if (saveAlias(ctx, g, name)) close();
+  });
+  fill();
 }
 
 export function mount(root, ctx) {

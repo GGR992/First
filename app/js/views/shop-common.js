@@ -21,11 +21,28 @@ export function insights(ctx) {
   if (cache?.key === key) return cache;
   const purchases = purchasesFrom(ctx.receipts.receipts, ctx.receipts.items);
   const links = ctx.shop.all('links');
-  const idx = buildProducts(purchases, links);
+  const idx = buildProducts(purchases, links, ctx.shop.all('aliases'));
   const marks = new Map(ctx.shop.all('marks').map((m) => [m.id, m]));
   const closed = new Set([...marks.values()].filter((m) => m.closed).map((m) => m.id));
   cache = { key, today, purchases, idx, links, marks, alerts: findAlerts(idx, today, closed), restock: restockPlan(idx, today, marks) };
   return cache;
+}
+
+/* ---------- your own names for products ---------- */
+
+/** Remembers a name of yours for a product ("pasta tomate" for "K. ROSII PAS.500G"). Returns false when it is taken. */
+export function saveAlias(ctx, g, name) {
+  const norm = normName(name);
+  const idx = insights(ctx).idx;
+  if (!norm) return false;
+  if (idx.byNorm.has(norm)) { ctx.toast(`“${name}” is already the name of a product on a receipt`); return false; }
+  const other = idx.byAlias.get(norm);
+  if (other === g) { ctx.toast(`“${name}” is already a name for it`); return false; }
+  const prev = ctx.shop.get('aliases', norm);
+  ctx.shop.put('aliases', { id: norm, name: String(name).trim(), norm: g.key, product: g.name });
+  ctx.toast(other ? `“${name}” now means ${g.name} (not ${other.name})` : `Saved: “${name}” means ${g.name}`,
+    { undo: () => (prev ? ctx.shop.put('aliases', prev) : ctx.shop.del('aliases', norm)) });
+  return true;
 }
 
 /** The shopping list items still to buy. */

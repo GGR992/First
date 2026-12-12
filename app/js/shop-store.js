@@ -8,7 +8,7 @@ import { uid } from './util.js';
 
 const KEY = 'budget.shop';
 const PENDING_KEY = 'budget.shopPending';
-export const COLLECTIONS = ['list', 'meals', 'recipes', 'links', 'marks', 'config'];
+export const COLLECTIONS = ['list', 'meals', 'recipes', 'links', 'aliases', 'marks', 'config'];
 
 const readJSON = (k) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
 const writeJSON = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('storage', e); return false; } };
@@ -24,6 +24,7 @@ export function describe(c, r) {
     case 'meals': return { name: r.name, details: `${SLOT[r.slot] || r.slot || ''}${r.ingredients?.length ? ` · ${cut(r.ingredients.join(', '))}` : ''}`, date: r.date || '', done: r.listed ? 'On the list' : '' };
     case 'recipes': return { name: r.name, details: cut((r.ingredients || []).join(', ')), date: dayOf(r.u), done: '' };
     case 'links': return { name: `${r.a} ${r.same ? '=' : '≠'} ${r.b}`, details: r.same ? 'Same product' : 'Different products', date: dayOf(r.u), done: '' };
+    case 'aliases': return { name: r.name, details: `Your name for ${r.product || r.norm}`, date: dayOf(r.u), done: '' };
     case 'marks': return { name: r.id, details: r.stop ? 'Reminder stopped' : r.until ? `Snoozed until ${r.until}` : 'Closed', date: dayOf(r.u), done: '' };
     default: return { name: r.id, details: cut(JSON.stringify({ ...r, id: undefined, u: undefined })), date: dayOf(r.u), done: '' };
   }
