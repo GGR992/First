@@ -30,18 +30,21 @@ export function insights(ctx) {
 
 /* ---------- your own names for products ---------- */
 
-/** Remembers a name of yours for a product ("pasta tomate" for "K. ROSII PAS.500G"). Returns false when it is taken. */
+/**
+ * Remembers a name of yours for a product ("pasta tomate" for "K. ROSII PAS.500G"). One name can be given to several
+ * products ("mancare pisici" for every flavour): it is added, never moved. Returns false when there is nothing to save.
+ */
 export function saveAlias(ctx, g, name) {
   const norm = normName(name);
   const idx = insights(ctx).idx;
   if (!norm) return false;
   if (idx.byNorm.has(norm)) { ctx.toast(`“${name}” is already the name of a product on a receipt`); return false; }
-  const other = idx.byAlias.get(norm);
-  if (other === g) { ctx.toast(`“${name}” is already a name for it`); return false; }
-  const prev = ctx.shop.get('aliases', norm);
-  ctx.shop.put('aliases', { id: norm, name: String(name).trim(), norm: g.key, product: g.name });
-  ctx.toast(other ? `“${name}” now means ${g.name} (not ${other.name})` : `Saved: “${name}” means ${g.name}`,
-    { undo: () => (prev ? ctx.shop.put('aliases', prev) : ctx.shop.del('aliases', norm)) });
+  if (g.aliases.some((a) => a.norm === norm)) { ctx.toast(`“${name}” is already a name for it`); return false; }
+  const others = (idx.byAlias.get(norm) || []).filter((x) => x !== g);
+  const id = `${norm}|${g.key}`;
+  ctx.shop.put('aliases', { id, name: String(name).trim(), norm: g.key, product: g.name });
+  ctx.toast(others.length ? `Saved: “${name}” means ${g.name} and ${others.length === 1 ? others[0].name : `${others.length} other products`}`
+    : `Saved: “${name}” means ${g.name}`, { undo: () => ctx.shop.del('aliases', id) });
   return true;
 }
 

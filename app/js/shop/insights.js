@@ -109,7 +109,8 @@ export function purchasesFrom(receipts, rows) {
  * links the people confirmed ("these two are the same") join more names into one product.
  * links: [{ a, b, same }] with normalized names.
  * aliases: [{ name, norm }] your own names for a product ("pasta tomate" for "K. ROSII PAS.500G"); norm is one of
- * the product's normalized receipt names. Returns { list, byNorm, byKey, byAlias }.
+ * the product's normalized receipt names. One name can stand for several products ("mancare pisici" for every
+ * flavour of cat food). Returns { list, byNorm, byKey, byAlias: Map(name -> [products, most bought first]) }.
  */
 export function buildProducts(purchases, links = [], aliases = []) {
   const parent = new Map();
@@ -141,9 +142,12 @@ export function buildProducts(purchases, links = [], aliases = []) {
     const g = a && byNorm.get(a.norm);
     const norm = normName(a?.name);
     if (!g || !norm || byNorm.has(norm)) continue;   // a name printed on receipts already means its own product
+    if (g.aliases.some((x) => x.norm === norm)) continue;
     g.aliases.push({ name: String(a.name).trim(), norm, words: new Set(words(norm)), id: a.id });
-    byAlias.set(norm, g);
+    if (!byAlias.has(norm)) byAlias.set(norm, []);
+    byAlias.get(norm).push(g);
   }
+  for (const gs of byAlias.values()) gs.sort((a, b) => b.count - a.count || b.lastDate.localeCompare(a.lastDate));
   return { list, byNorm, byKey: new Map(list.map((g) => [g.key, g])), byAlias };
 }
 
@@ -237,7 +241,7 @@ export function findProduct(text, idx) {
   const exact = idx.byNorm.get(norm);
   if (exact) return { g: exact, fuzzy: false };
   const named = idx.byAlias?.get(norm);
-  if (named) return { g: named, fuzzy: false, alias: true };
+  if (named?.length) return { g: named[0], fuzzy: false, alias: true, others: named.length - 1 };
   const w = words(norm);
   if (!w.length) return null;
   const sz = sizes(norm);
@@ -334,10 +338,11 @@ export function suggestItems(text, idx, others = [], limit = 5) {
       // Your own name for it, when it fits the typed text better ("pasta" -> "pasta tomate", not "K. ROSII PAS.500G").
       let alias = null;
       for (const a of g.aliases) {
+        if (seen.has(a.norm)) continue;   // the same name of yours for several products: suggested once
         const ra = rank(a.norm, [...a.words]);
         if (ra >= 0 && (best < 0 || ra < best) && (!alias || ra < alias.r)) alias = { name: a.name, r: ra };
       }
-      for (const a of g.aliases) seen.add(a.norm);
+      if (alias) seen.add(normName(alias.name));
       if (alias) hits.push({ name: alias.name, product: g, r: alias.r, i: hits.length });
       else if (best >= 0) hits.push({ name: g.name, product: g, r: best, i: hits.length });
       seen.add(normName(g.name));
@@ -514,7 +519,7 @@ export function estimateList(items, idx, today) {
     const g = m?.g;
     if (!g) return { id: it.id, g: null, est: null };
     const amount = amountFor(it.qty, g);
-    return { id: it.id, g, fuzzy: m.fuzzy, alias: Boolean(m.alias), amount, est: r2(amount * g.lastPriced.unitPrice), hint: priceHint(g, today) };
+    return { id: it.id, g, fuzzy: m.fuzzy, alias: Boolean(m.alias), others: m.others || 0, amount, est: r2(amount * g.lastPriced.unitPrice), hint: priceHint(g, today) };
   });
   const priced = rows.filter((r) => r.g);
   const recent = (s) => daysBetween(s.latest.date, today) <= 180;

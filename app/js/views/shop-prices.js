@@ -147,7 +147,7 @@ function detailView(ctx, key) {
     </div>
     <div class="card">
       <div class="card-head"><h2>Your names for it</h2></div>
-      ${g.aliases.length ? `<ul class="pr-aliases">${g.aliases.map((a) => `<li class="chip static">${esc(a.name)}<button type="button" data-action="pr-alias-del" data-id="${esc(a.id || a.norm)}" aria-label="Remove ${esc(a.name)}">✕</button></li>`).join('')}</ul>`
+      ${g.aliases.length ? `<ul class="pr-aliases">${g.aliases.map((a) => `<li class="chip static">${esc(a.name)}<button type="button" data-action="pr-alias-del" data-norm="${esc(a.norm)}" data-key="${esc(g.key)}" aria-label="Remove ${esc(a.name)}">✕</button></li>`).join('')}</ul>`
         : '<p class="hint left">What do you call it on the shopping list? Add that name here and the list will find this product, with its price.</p>'}
       <form class="pr-alias-add" id="pr-alias-form" autocomplete="off" data-key="${esc(g.key)}">
         <input name="alias" maxlength="60" placeholder="e.g. pasta tomate" aria-label="Your name for this product" enterkeyhint="done">
@@ -287,10 +287,13 @@ export const actions = {
     ctx.toast('Kept apart', { undo: () => ctx.shop.del('links', id) });
   },
   'pr-alias-del'(el, ctx) {
-    const a = ctx.shop.get('aliases', el.dataset.id);
-    if (!a) return;
-    ctx.shop.del('aliases', a.id);
-    ctx.toast(`Removed “${a.name}”`, { undo: () => ctx.shop.put('aliases', a) });
+    const g = insights(ctx).idx.byKey.get(el.dataset.key);
+    if (!g) return;
+    // Every saved copy of this name for this product (also ones saved by an older version of the app).
+    const gone = ctx.shop.all('aliases').filter((a) => g.norms.has(a.norm) && normName(a.name) === el.dataset.norm);
+    if (!gone.length) return;
+    ctx.shop.batch(() => gone.forEach((a) => ctx.shop.del('aliases', a.id)));
+    ctx.toast(`Removed “${gone[0].name}”`, { undo: () => ctx.shop.batch(() => gone.forEach((a) => ctx.shop.put('aliases', a))) });
   },
   'pr-link'(el, ctx) { const g = insights(ctx).idx.byKey.get(el.dataset.key); if (g) pickProduct(ctx, g); },
   'pr-split'(el, ctx) {
