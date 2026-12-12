@@ -12,6 +12,7 @@ import * as shop from './views/shop.js';
 import * as settings from './views/settings.js';
 import * as welcome from './views/welcome.js';
 import { personIndex } from './ui.js';
+import { rememberTyping, restoreTyping } from './keep-typing.js';
 
 const views = { home, current, add, stats, history, shop, settings, welcome };
 // Screens that follow the person selector (All / one person).
@@ -113,7 +114,8 @@ function renderSync() {
   b.textContent = SYNC_TEXT[st] + ((st === 'offline' || st === 'error') && n ? ` · ${n} waiting` : '');
   b.title = store.sync.error || 'Tap to sync now';
 }
-// Background updates (sync) must never wipe a field the person is typing in: wait until they leave it.
+// Background updates (sync) must never wipe a field the person is typing in: wait until they leave it,
+// and then keep what they typed (render with keepTyping).
 let renderPending = false;
 const isEditing = () => {
   const a = document.activeElement;
@@ -122,9 +124,19 @@ const isEditing = () => {
 };
 function renderBackground() {
   if (isEditing()) { renderPending = true; return; }
-  render();
+  render({ keepTyping: true });
 }
-document.addEventListener('focusout', () => setTimeout(() => { if (renderPending && !isEditing()) { renderPending = false; render(); } }, 150));
+// Leaving a box by tapping something (a search result, a button) must not redraw the page under the finger,
+// or that tap is lost: wait until the finger or mouse is lifted and the tap has done its job.
+let pointerDown = false;
+const renderLater = () => setTimeout(() => {
+  if (renderPending && !isEditing() && !pointerDown) { renderPending = false; render({ keepTyping: true }); }
+}, 150);
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+const pointerEnd = () => { pointerDown = false; renderLater(); };
+document.addEventListener('pointerup', pointerEnd, true);
+document.addEventListener('pointercancel', pointerEnd, true);
+document.addEventListener('focusout', renderLater);
 let wasConnected = false;
 store.onSync(() => {
   renderSync();
@@ -194,7 +206,9 @@ function renderPersonControl(people, tab) {
       `<li><button type="button" role="option" class="menu-item${v === state.person ? ' on' : ''}" aria-selected="${v === state.person}" data-action="set-person" data-value="${esc(v)}">${dot(v)}<span>${v === 'all' ? 'All' : esc(v)}</span>${v === state.person ? '<span class="tick" aria-hidden="true">✓</span>' : ''}</button></li>`).join('')}</ul>` : ''}`;
 }
 
-function render() {
+let lastScreen = '';
+/** keepTyping: a background refresh of the same screen keeps the text in its boxes (searches, names…). */
+function render({ keepTyping = false } = {}) {
   setCurrency(store.settings.currency);
   const label = document.getElementById('monthLabel');
   label.textContent = monthLabelShort(state.month);
@@ -211,8 +225,13 @@ function render() {
   const v = views[tab];
   const y = window.scrollY;
   document.documentElement.style.setProperty('--hdr', document.querySelector('.topbar').offsetHeight + 'px');
+  const screen = `${tab}?${state.query}`;
+  const typed = keepTyping && screen === lastScreen ? rememberTyping(root) : null;
+  lastScreen = screen;
+  renderPending = false;   // this draw includes every update so far
   root.innerHTML = v.render(ctx);
   v.mount?.(root, ctx);
+  restoreTyping(root, typed);
   window.scrollTo(0, y);
 }
 
