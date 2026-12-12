@@ -133,6 +133,47 @@ export const MEGA_MISREAD = lines(MEGA_TEXT
   .replace('TOTAL                         13,67', 'TOTAL                         43,67')
   .replace('SUMA 13,67 RON', 'SUMA 13-67 RON'));
 
+// A Mega Image e-receipt (pink "COPY" watermark, small print): the item line holds the price, the barcode follows.
+// What the reader returned before the fix: prices hidden by the watermark came out as „95, o, 5…
+export const MEGA_COPY_BAD = lines(`COCA COLA ZR ZR               „95
+5342321005435
+GARANTIE                          o
+213B08€E
+CIUPERCI FEL                  5
+52023361545€
+HOCHLAND MOZZA3                     5
+5541238012304
+CHIPES ULEI MAS160            16,15
+5354505631328
+0465020106833
+REDUCERE LOIALIT.
+TOTAL                           2
+DATA 12.12.26                      52:51
+SUMA 54.12
+CARD                            2
+AI PRIMIT 21 PUNCTE LOIALITATE`);
+
+// The same receipt read with the new picture settings: right digits, but a space inside one price and one 9 read as 5.
+export const MEGA_COPY = lines(`COCA COLA ZR ZR 2L           11,95
+5942321005435
+GARANTIE AMBALAJ              0,50
+2138086
+CIUPERCI FELIATE            6,29
+52023361545€
+HOCHLAND MOZZA300G           19, 69
+5941238012304
+CHIPS ULEI MAS160           16,19
+5949096313238
+0465020106833
+REDUCERE LOIALITATE -0, 54
+TOTAL                       54,12
+VISA
+NUMAR BATCH 0618 NUMAR CHITANTA 046210
+DATA 12.12.26              ORA 15:52:51
+SUMA 54.12 RON
+CARD                        54,12
+AI PRIMIT 21 PUNCTE LOIALITATE`);
+
 // A shop without a profile.
 export const FRESHMART = lines(`FRESHMART SRL
 Str. Exemplu nr. 10, Bucuresti

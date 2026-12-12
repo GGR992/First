@@ -92,18 +92,19 @@ export const PROFILES = [
   {
     id: 'mega',
     name: 'Mega Image',
-    detect: [R('mega\\s*image'), R('comerciant\\s+mega'), R('puncte\\s+loialitate')],
+    detect: [R('mega\\s*image'), R('comerciant\\s+mega'), R('puncte\\s+loialitate'), R('reducere\\s+loialit')],
     end: R('^total\\b'),
     names: 'last',
     qty: [R('^(?<qty>{qty})\\s*(?<unit>kg|buc|l)?\\s*[x*]\\s*(?<unitPrice>{px})\\s*(?:/\\s*(?<unit2>kg|buc|l))?\\s+(?<amount>{amt})\\s*(?<vat>[A-Z])?$')],
     item: R('^(?<name>.+?)\\s+(?<amount>{amt})\\s*(?<vat>[A-Z])?$', ''),
     discount: [R('^(?<label>reducere.*?)\\s+-\\s*(?<amount>{px})$'), R('^(?<label>.*?(?:reducere|discount|voucher).*?)\\s*-(?<amount>{px})$')],
-    code: /^\d{6,14}$/,
+    code: /^\d{6,14}[^\s\d]?$/,   // a stray last character ("52023361545€") is a common misread
+    codeAfter: true,   // each item's barcode is printed on the line after it
     totals: [R(TOTAL)],
     payments: [R('^card\\s+(?<v>{px})$'), R('^numerar\\s+(?<v>{px})$')],
     date: [R('data\\s*:?\\s*(?<d>\\d{2})[./](?<m>\\d{2})[./](?<y>\\d{2,4})')],
     time: [R('[o0]ra\\s*:?\\s*(?<h>\\d{2})[:.\\-](?<mi>\\d{2})')],
-    slips: [R('^suma\\s+(?<v>\\d+[.,-]\\d{2})\\s*ron')],
+    slips: [R('^suma\\s+(?<v>\\d+[.,-]\\d{2})(?:\\s*ron|$)')],
     receiptNo: [R('numar\\s+chitanta\\s+(?<v>\\d+)')],
   },
 ];

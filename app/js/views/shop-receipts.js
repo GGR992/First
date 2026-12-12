@@ -230,7 +230,7 @@ function bannerHTML(ctx) {
 function reviewView(ctx) {
   const res = scan.res, rc = recheck(res);
   const prob = new Map();
-  rc.issues.forEach((x) => { if (x.level === 'warn' && x.item >= 0 && !prob.has(x.item)) prob.set(x.item, x.type === 'math' ? 'Quantity × price does not match the amount' : 'Price looks misread'); });
+  rc.issues.forEach((x) => { if (x.level === 'warn' && x.item >= 0 && !prob.has(x.item)) prob.set(x.item, x.type === 'math' ? 'Quantity × price does not match the amount' : x.type === 'missing' ? 'The price could not be read: tap to type it' : 'Price looks misread'); });
   const stores = [...STORE_CHOICES.filter((s) => s.id !== 'generic'), { id: 'generic', name: 'Other store…' }];
   const guessed = !profileById(res.storeId)?.id || res.storeId === 'generic';
   return `<section class="stack">

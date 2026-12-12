@@ -36,6 +36,7 @@ export function cleanLines(raw) {
       .replace(/[×✕]/g, 'x')
       .replace(/[–—−]/g, '-')
       .replace(/\s+/g, ' ')
+      .replace(/(\d[.,]) (\d{2})(?!\d)/g, '$1$2')   // "19, 69": a space read inside a price
       .trim())
     .filter(Boolean);
 }
@@ -120,6 +121,11 @@ function assemble(lines, [start, end], p) {
         raw: { qty: q?.raw.qty || '1', unitPrice: q?.raw.unitPrice || t.raw.amount, amount: t.raw.amount },
       });
     } else if (t.t === 'code') {
+      if (p.codeAfter && names.length) {
+        // The barcode follows the item line, so the text just above it was an item whose price could not be read.
+        const name = names.join(' ').replace(/\s+(?:\S*[^\w\s%]\S*|\S)$/, '').trim();
+        push({ name, amount: 0, vat: '', qty: 1, unit: 'buc', unitPrice: null, qtyGiven: false, missing: true, raw: { qty: '1', unitPrice: '', amount: '' } });
+      }
       const it = last();
       if (it && !it.code) it.code = t.code;
     } else {
@@ -274,13 +280,18 @@ function reconcile(items, meta) {
   // 2. One line still looks wrong and the receipt total says what it should be: use that.
   if (!sumOk() && pick.total != null) {
     const delta = r2(pick.total - adjustSum - sumNet(items));
-    const bad = items.filter((it) => !lineOk(it) || decimalsOf(it.raw?.amount) !== 2);
+    const bad = items.filter((it) => it.missing || !lineOk(it) || decimalsOf(it.raw?.amount) !== 2);
     if (bad.length === 1 && Math.abs(delta) > 0.001) {
       const it = bad[0];
       const cand = r2(it.amount + delta);
-      const close = editDistance(digits(it.raw?.amount), digits(cand.toFixed(2))) <= 2 || Math.abs(delta) <= 0.5;
+      const close = it.missing ? cand > 0
+        : decimalsOf(it.raw?.amount) === 3 ? oneExtraDigit(digits(it.raw.amount), digits(cand.toFixed(2)))
+          : editDistance(digits(it.raw?.amount), digits(cand.toFixed(2))) <= 2 || Math.abs(delta) <= 0.5;
       if (cand >= 0 && close && (it.unitPrice == null || it.qty === 1 || Math.abs(r2(it.qty * it.unitPrice) - cand) <= tol(it.qty) || decimalsOf(it.raw?.amount) !== 2)) {
-        it.fixed = `Amount read as ${it.amount}, corrected to ${cand} so the receipt adds up`;
+        it.fixed = it.missing
+          ? `The price could not be read; set to ${cand} so the receipt adds up`
+          : `Amount read as ${it.amount}, corrected to ${cand} so the receipt adds up`;
+        it.missing = false;
         notes.push(it.fixed);
         it.amount = cand;
         it.raw = { ...it.raw, amount: cand.toFixed(2) };
@@ -288,7 +299,50 @@ function reconcile(items, meta) {
       }
     }
   }
+  pick = chooseTotal(meta, sumNet(items), adjustSum);
+
+  // 3. Every line looks fine, but the sum is off and two places on the receipt agree on the total (e.g. TOTAL and the
+  //    card slip): one digit was misread as a look-alike (9 as 5, 8 as 3, …). Fix it only if exactly one line fits.
+  if (!sumOk() && pick.total != null && pick.votes >= 2) {
+    const delta = r2(pick.total - adjustSum - sumNet(items));
+    const fits = items.filter((it) => {
+      const cand = r2(it.amount + delta);
+      if (cand <= 0 || (it.qtyGiven && it.unitPrice != null && it.qty !== 1)) return false;
+      return digitSwap(it.amount.toFixed(2), cand.toFixed(2));
+    });
+    if (fits.length === 1) {
+      const it = fits[0], cand = r2(it.amount + delta);
+      it.fixed = `Amount read as ${it.amount}, corrected to ${cand} so the receipt adds up`;
+      notes.push(it.fixed);
+      it.amount = cand;
+      it.raw = { ...it.raw, amount: cand.toFixed(2) };
+      if (it.qty === 1) it.unitPrice = cand;
+    }
+  }
   return { pick, adjustSum, notes };
+}
+
+// Digits the reader mixes up on small receipt print.
+const LOOKALIKE_DIGITS = new Set(['59', '39', '38', '68', '08', '17', '56', '09', '35', '58', '49']);
+
+/**
+ * "11,939" for 11,99 or "0,135" for 0,19: the reader saw one digit too many (often a 9 as "35").
+ * True when removing one digit from `raw` gives `want`, allowing one look-alike digit as well.
+ */
+function oneExtraDigit(raw, want) {
+  for (let i = 0; i < raw.length; i++) {
+    const d = raw.slice(0, i) + raw.slice(i + 1);
+    if (d === want || digitSwap(d, want)) return true;
+  }
+  return false;
+}
+
+/** True when a and b differ in exactly one digit and that digit pair is an easy look-alike. */
+function digitSwap(a, b) {
+  if (a.length !== b.length) return false;
+  const diff = [];
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push([a[i], b[i]].sort().join(''));
+  return diff.length === 1 && LOOKALIKE_DIGITS.has(diff[0]);
 }
 
 /* ---------------- main entry ---------------- */
@@ -327,7 +381,7 @@ export function parseReceipt(rawLines, { profileId } = {}) {
     items: items.map((it) => ({
       name: it.name, norm: it.norm, qty: it.qty, unit: it.unit, unitPrice: it.unitPrice, amount: it.amount,
       discount: it.discount || 0, net: it.net, vat: it.vatRate ?? it.vat, section: it.section || '', code: it.code || '',
-      derived: Boolean(it.derived), fixed: it.fixed || '',
+      derived: Boolean(it.derived), fixed: it.fixed || '', missing: Boolean(it.missing),
       raw: it.raw ? { amount: it.raw.amount } : null,   // kept so a price that still looks misread stays flagged in the review
     })),
     itemsNet: a.itemsNet, expected: a.expected, diff: a.diff, check: a.check, issues: a.issues, score: a.score, notes, lines,
@@ -342,7 +396,8 @@ function analyze(items, { total, totalSource = '', adjust = 0, date = '' }) {
   const check = total == null ? 'unknown' : Math.abs(diff) <= 0.011 ? 'ok' : 'mismatch';
   const issues = [];
   items.forEach((it, i) => {
-    if (it.raw && decimalsOf(it.raw.amount) !== 2) issues.push({ level: 'warn', type: 'format', item: i, msg: `“${it.name}”: the price ${it.raw.amount} looks misread` });
+    if (it.missing && !it.amount) issues.push({ level: 'warn', type: 'missing', item: i, msg: `“${it.name}”: the price could not be read` });
+    else if (it.raw && decimalsOf(it.raw.amount) !== 2) issues.push({ level: 'warn', type: 'format', item: i, msg: `“${it.name}”: the price ${it.raw.amount} looks misread` });
     if (!lineOk(it)) issues.push({ level: 'warn', type: 'math', item: i, msg: `“${it.name}”: ${it.qty} × ${it.unitPrice} is ${r2(it.qty * it.unitPrice)}, but the line says ${it.amount}` });
     if (it.fixed) issues.push({ level: 'info', type: 'fixed', item: i, msg: `“${it.name}”: ${it.fixed}` });
   });
@@ -351,7 +406,8 @@ function analyze(items, { total, totalSource = '', adjust = 0, date = '' }) {
   else if (check === 'mismatch') issues.push({ level: 'warn', type: 'total', item: -1, msg: `Items add up to ${expected.toFixed(2)} but the receipt total is ${total.toFixed(2)} (difference ${diff.toFixed(2)})` });
   else if (totalSource === 'items') issues.push({ level: 'info', type: 'unverified', item: -1, msg: 'The total was not printed clearly, so the sum of the items is used' });
   if (!date) issues.push({ level: 'warn', type: 'no-date', item: -1, msg: 'The date was not found' });
-  const score = issues.reduce((acc, x) => acc + (x.level === 'warn' ? 10 : 0) + (x.type === 'total' ? 15 : 0) + (x.type === 'no-items' ? 90 : 0), 0);
+  // A total that only comes from the items proves nothing, so a picture is read again with other settings (+5).
+  const score = issues.reduce((acc, x) => acc + (x.level === 'warn' ? 10 : 0) + (x.type === 'total' ? 15 : 0) + (x.type === 'no-items' ? 90 : 0) + (x.type === 'unverified' ? 5 : 0), 0);
   return { itemsNet, expected, diff, check, issues, score };
 }
 
