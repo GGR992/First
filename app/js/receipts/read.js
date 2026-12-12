@@ -2,13 +2,14 @@
 //   PDF with text      -> the printed text is used as it is (exact).
 //   Picture / scanned  -> read on this device; if the result does not add up, try other settings and keep the best.
 import { parseReceipt } from './parse.js';
-import { loadBitmap, prepare } from './image.js';
+import { loadBitmap, prepare, measure } from './image.js';
 import { withOcr, recognize } from './ocr.js';
 import { readPdfText, renderPdfPages } from './pdf.js';
 
 // Reading settings tried in turn until the receipt adds up.
 const VARIANTS = [
   { id: 'plain', mode: 'lum', psm: 6, stretch: false },
+  { id: 'sharp', mode: 'max', psm: 6, stretch: true, sharp: true },   // black-or-white: small or blurry print (e-receipt screenshots)
   { id: 'contrast', mode: 'red', psm: 4, stretch: true },   // also removes red/pink stamps like “COPY”
   { id: 'bright', mode: 'max', psm: 6, stretch: true },
 ];
@@ -16,6 +17,7 @@ const VARIANTS = [
 // “Read again with other settings”: a second set that differs in size, colour handling and layout analysis.
 const OTHER = [
   { id: 'big', mode: 'lum', psm: 6, stretch: true, scale: 1.3 },
+  { id: 'crisp', mode: 'max', psm: 6, stretch: true, sharp: true, scale: 1.15 },
   { id: 'small', mode: 'red', psm: 6, stretch: false, scale: 0.75 },
   { id: 'column', mode: 'max', psm: 4, stretch: true, scale: 1 },
 ];
@@ -47,6 +49,8 @@ export async function readReceiptFile(file, { onProgress, profileId, isCancelled
   }
 
   const bitmap = canvases ? null : await loadBitmap(file);
+  let info = null;
+  try { info = bitmap ? measure(bitmap) : null; } catch { info = null; }   // line size and colour overlay; reading works without it
   let best = null, tries = 0;
   await withOcr(onProgress, async (worker) => {
     for (const v of round % 2 ? OTHER : VARIANTS) {
@@ -61,7 +65,7 @@ export async function readReceiptFile(file, { onProgress, profileId, isCancelled
           conf += r.confidence / canvases.length;
         }
       } else {
-        const r = await recognize(worker, prepare(bitmap, v), v);
+        const r = await recognize(worker, prepare(bitmap, { ...v, info }), v);
         text = r.text; conf = r.confidence;
       }
       const lines = text.split('\n');

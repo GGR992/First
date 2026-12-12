@@ -54,6 +54,9 @@ Tap **Add a receipt**, choose a photo, a screenshot or a PDF (several at once is
 * **Photo or screenshot** (Lidl, Mega Image, …): read with an OCR engine (Tesseract compiled to WebAssembly, Romanian language data) that runs
   inside the browser. **Nothing is uploaded anywhere.** The first time, about 6 MB of reader files are downloaded and then kept for offline use.
   If a reading does not add up, the app automatically tries other image settings and keeps the best one.
+  Coloured overlays such as the pink **COPY** watermark on Mega Image e-receipts are removed first, and small print (a screenshot
+  of an e-receipt) is enlarged until each line is about 50 pixels tall and turned into crisp black and white, which stops 9 being read as 5.
+  A total that only comes from adding up the items does not count as checked, so such a reading is always tried again.
 
 You then see a **check screen**: store, date, time, total and every line with quantity, price, discount and VAT. Anything that does not add up is
 marked ⚠ (for example a price that was misread, or items that do not sum to the total), and values the app repaired by itself are marked ✎.

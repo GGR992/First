@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { toNum, r2 } from '../app/js/receipts/parse.js';
 import { normName, normUnit, snapName } from '../app/js/receipts/names.js';
 import { linesFromItems, hasUsableText } from '../app/js/receipts/lines.js';
-import { targetWidth } from '../app/js/receipts/image.js';
+import { targetWidth, linePitch, otsu } from '../app/js/receipts/image.js';
 
 test('numbers as printed on receipts', () => {
   assert.equal(toNum('14,99'), 14.99);
@@ -68,4 +68,18 @@ test('pictures are scaled to a size that reads well', () => {
   assert.equal(targetWidth(4000, 3000), 1500, 'big photo is shrunk');
   assert.ok(targetWidth(1170, 7591, 1.3) > 1100);
   assert.ok(targetWidth(100, 100) >= 300);
+  assert.equal(targetWidth(420, 474, 1, 12), 1750, 'tiny print is enlarged until lines are about 50 px apart');
+  assert.equal(targetWidth(420, 474, 1, 40), 1260, 'big print in a small picture: as before');
+  assert.equal(targetWidth(4000, 3000, 1, 12), 1500, 'big photos are not affected');
+});
+
+test('line distance and ink/paper split of a picture', () => {
+  // 10 text lines, 12 px apart, each 7 px tall, with a barcode-style second line every other row
+  const w = 50, h = 130, gray = new Uint8ClampedArray(w * h).fill(255);
+  for (let line = 0; line < 10; line++) for (let y = 3; y < 10; y++) for (let x = 5; x < (line % 2 ? 30 : 45); x++) gray[(line * 12 + y) * w + x] = 20;
+  assert.equal(linePitch(gray, w, h), 12);
+  assert.equal(linePitch(new Uint8ClampedArray(w * h).fill(255), w, h), 0, 'blank picture');
+  const two = Uint8ClampedArray.from([...Array(50).fill(30), ...Array(50).fill(220)]);
+  const th = otsu(two);
+  assert.ok(th >= 30 && th < 220);
 });

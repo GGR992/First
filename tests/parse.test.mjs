@@ -111,6 +111,46 @@ test('Mega Image with reading mistakes: wrong digits are repaired from the arith
   assert.ok(r.issues.some((i) => i.type === 'fixed'));
 });
 
+test('Mega e-receipt with a watermark: lines whose price was not read are kept and flagged, so the picture is read again', () => {
+  const r = parseReceipt(F.MEGA_COPY_BAD);
+  assert.equal(r.profile.id, 'mega');
+  // (GARANTIE is lost: its barcode was misread too, so nothing shows it was an item)
+  assert.deepEqual(r.items.map((i) => i.name), ['COCA COLA ZR ZR', 'CIUPERCI FEL', 'HOCHLAND MOZZA3', 'CHIPES ULEI MAS160']);
+  assert.ok(r.items.slice(0, 3).every((i) => i.missing && i.amount === 0));
+  assert.equal(r.total, 54.12, 'the card slip gives the total');
+  assert.equal(r.issues.filter((i) => i.type === 'missing').length, 3);
+  assert.ok(r.score > 0, 'a reading like this must never count as good');
+});
+
+test('Mega e-receipt: a space inside a price and a 9 read as 5 are repaired', () => {
+  const r = parseReceipt(F.MEGA_COPY);
+  assert.deepEqual(r.items.map((i) => [i.name, i.amount, i.discount]), [
+    ['COCA COLA ZR ZR 2L', 11.99, 0],
+    ['GARANTIE AMBALAJ', 0.5, 0],
+    ['CIUPERCI FELIATE', 6.29, 0],
+    ['HOCHLAND MOZZA300G', 19.69, 0],
+    ['CHIPS ULEI MAS160', 16.19, 0.54],
+  ]);
+  assert.equal(r.items[2].code, '52023361545€', 'a barcode with a stray last character is still a barcode');
+  assert.match(r.items[0].fixed, /11\.95/);
+  assert.equal(r.total, 54.12);
+  assert.equal(r.date, '2026-12-12');
+  assert.equal(r.check, 'ok');
+  assert.equal(r.score, 0);
+});
+
+test('a look-alike digit is not "repaired" when two lines could be the wrong one', () => {
+  const r = parseReceipt(F.MEGA_COPY.map((l) => l.replace('0,50', '0,59')));   // 11,95 and 0,59: two candidates
+  assert.notEqual(r.check, 'ok');
+  assert.ok(r.score > 0);
+});
+
+test('a total that only comes from the items is not trusted for a picture', () => {
+  const r = parseReceipt(['MEGA IMAGE', 'PAINE 4,50', 'LAPTE 7,99', 'TOTAL', 'DATA 12.12.26 ORA 10:00']);
+  assert.equal(r.totalSource, 'items');
+  assert.ok(r.score > 0);
+});
+
 test('A shop without a profile still gives a usable reading', () => {
   const r = parseReceipt(F.FRESHMART);
   assert.equal(r.profile.id, 'generic');
