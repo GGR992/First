@@ -3,7 +3,7 @@ import { esc, fmtDate } from '../util.js';
 import { emptyState } from '../ui.js';
 import { dayNum, isoOf, suggestLinks, searchProducts } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
-import { insights, rm, n2, priceText, plural, openSheet } from './shop-common.js';
+import { insights, rm, n2, priceText, plural, openSheet, saveAlias } from './shop-common.js';
 
 const UNIT_WORD = { kg: 'kg', l: 'litre', buc: 'piece' };
 const pctText = (p) => `${Math.round(Math.abs(p) * 100)}%`;
@@ -145,6 +145,15 @@ function detailView(ctx, key) {
         <tbody>${g.stores.map((s) => `<tr><td>${esc(s.store)}${s.store === cheapest ? ' <span class="tag good">cheapest</span>' : ''}<br><small class="muted">${plural(s.n, 'time')} · last ${fmtDate(s.latest.date)}</small></td>
           <td class="num"><b>${n2(s.latest.unitPrice)}</b></td><td class="num">${n2(s.min)}</td><td class="num">${n2(s.max)}</td></tr>`).join('')}</tbody></table>
     </div>
+    <div class="card">
+      <div class="card-head"><h2>Your names for it</h2></div>
+      ${g.aliases.length ? `<ul class="pr-aliases">${g.aliases.map((a) => `<li class="chip static">${esc(a.name)}<button type="button" data-action="pr-alias-del" data-id="${esc(a.id || a.norm)}" aria-label="Remove ${esc(a.name)}">✕</button></li>`).join('')}</ul>`
+        : '<p class="hint left">What do you call it on the shopping list? Add that name here and the list will find this product, with its price.</p>'}
+      <form class="pr-alias-add" id="pr-alias-form" autocomplete="off" data-key="${esc(g.key)}">
+        <input name="alias" maxlength="60" placeholder="e.g. pasta tomate" aria-label="Your name for this product" enterkeyhint="done">
+        <button type="submit" class="btn sm primary">Add</button>
+      </form>
+    </div>
     ${svg ? `<div class="card"><div class="card-head"><h2>Price over time</h2></div>${legend}
       <p class="pr-readout" id="pr-readout" aria-live="polite">${esc(readoutAt(lastX))}</p>${svg}
       <p class="hint left">Tap the chart to see the prices of a day.</p></div>` : ''}
@@ -181,6 +190,15 @@ export function render(ctx, params) {
 }
 
 export function mount(root, ctx) {
+  const af = root.querySelector('#pr-alias-form');
+  if (af) {
+    af.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const g = insights(ctx).idx.byKey.get(af.dataset.key);
+      const name = af.elements.alias.value.trim();
+      if (g && name && saveAlias(ctx, g, name)) ctx.render();
+    });
+  }
   const q = root.querySelector('#pr-q');
   if (q) {
     const list = root.querySelector('#pr-list');
@@ -267,6 +285,12 @@ export const actions = {
     const id = linkId(a, b);
     ctx.shop.put('links', { id, a, b, same: false });
     ctx.toast('Kept apart', { undo: () => ctx.shop.del('links', id) });
+  },
+  'pr-alias-del'(el, ctx) {
+    const a = ctx.shop.get('aliases', el.dataset.id);
+    if (!a) return;
+    ctx.shop.del('aliases', a.id);
+    ctx.toast(`Removed “${a.name}”`, { undo: () => ctx.shop.put('aliases', a) });
   },
   'pr-link'(el, ctx) { const g = insights(ctx).idx.byKey.get(el.dataset.key); if (g) pickProduct(ctx, g); },
   'pr-split'(el, ctx) {

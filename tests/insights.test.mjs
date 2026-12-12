@@ -152,6 +152,29 @@ test('suggestions while typing: bought products first, typos allowed, misspelled
   assert.deepEqual(names('m'), [], 'one letter is too little');
 });
 
+test('your own names for a product: found by them, with typos, and suggested', () => {
+  const p = [...purchases, ...purchasesFrom([{ id: 'rc_z', date: '2026-11-09', store: 'Kaufland' }],
+    [['rc_z', 1, 'K. ROSII PAS.500G', normName('K. ROSII PAS.500G'), 1, 'buc', 3.55, 3.55]])];
+  const key = normName('K. ROSII PAS.500G');
+  assert.equal(matchProduct('pasta tomate', buildProducts(p)), null, 'not found without a name of yours');
+  const ix = buildProducts(p, [], [{ id: 'pasta tomate', name: 'Pasta tomate', norm: key }, { id: 'x', name: 'Lapte UHT 3,5% 1L', norm: key }]);
+  const m = findProduct('pasta tomate', ix);
+  assert.equal(m.g.key, key);
+  assert.equal(m.alias, true);
+  assert.equal(findProduct('Pasta Tomate', ix).g.key, key, 'case and accents do not matter');
+  assert.equal(findProduct('tomate pasta', ix).g.key, key, 'the same words in another order');
+  const typo = findProduct('pasta tomtae', ix);
+  assert.equal(typo.g.key, key);
+  assert.equal(typo.fuzzy, true);
+  assert.equal(fixSpelling('pasta tomtae', ix).name, 'pasta tomate');
+  assert.equal(matchProduct('lapte uht', ix).key, normName('Lapte UHT 3,5% 1L'), 'receipt names win over a name of yours that clashes');
+  assert.equal(ix.byKey.get(key).aliases.length, 1, 'a name already printed on receipts is not taken as a name of yours');
+  assert.deepEqual(suggestItems('pasta', ix).map((x) => x.name), ['Pasta tomate'], 'your name is suggested, not the receipt name');
+  assert.equal(suggestItems('pasta', ix)[0].product.key, key);
+  assert.equal(estimateList([{ id: 'a', name: 'Pasta tomate', qty: '' }], ix, TODAY).byId.get('a').est, 3.55);
+  assert.deepEqual(searchProducts(ix, 'tomate').map((g) => g.key), [key], 'the Prices search finds it too');
+});
+
 test('price hint: last price and a cheaper shop', () => {
   const cheese = idx.byNorm.get(normName('Cascaval Delaco 400g'));
   const h = priceHint(cheese, TODAY);

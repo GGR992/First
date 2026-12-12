@@ -107,9 +107,11 @@ export function purchasesFrom(receipts, rows) {
 /**
  * Groups purchases into products. Lines with the same normalized name are one product, in every shop;
  * links the people confirmed ("these two are the same") join more names into one product.
- * links: [{ a, b, same }] with normalized names. Returns { list, byNorm, byKey }.
+ * links: [{ a, b, same }] with normalized names.
+ * aliases: [{ name, norm }] your own names for a product ("pasta tomate" for "K. ROSII PAS.500G"); norm is one of
+ * the product's normalized receipt names. Returns { list, byNorm, byKey, byAlias }.
  */
-export function buildProducts(purchases, links = []) {
+export function buildProducts(purchases, links = [], aliases = []) {
   const parent = new Map();
   const find = (x) => {
     let r = x;
@@ -134,8 +136,19 @@ export function buildProducts(purchases, links = []) {
   const list = [...groups.values()].map(finishProduct).sort((a, b) => b.count - a.count || b.lastDate.localeCompare(a.lastDate));
   const byNorm = new Map();
   for (const g of list) for (const n of g.norms) byNorm.set(n, g);
-  return { list, byNorm, byKey: new Map(list.map((g) => [g.key, g])) };
+  const byAlias = new Map();
+  for (const a of aliases) {
+    const g = a && byNorm.get(a.norm);
+    const norm = normName(a?.name);
+    if (!g || !norm || byNorm.has(norm)) continue;   // a name printed on receipts already means its own product
+    g.aliases.push({ name: String(a.name).trim(), norm, words: new Set(words(norm)), id: a.id });
+    byAlias.set(norm, g);
+  }
+  return { list, byNorm, byKey: new Map(list.map((g) => [g.key, g])), byAlias };
 }
+
+/** Every set of words a product can be found by: its receipt names, then each of your own names for it. */
+const wordSets = (g) => [g.words, ...(g.aliases || []).map((a) => a.words)];
 
 function finishProduct(g) {
   g.buys.sort((x, y) => x.date.localeCompare(y.date) || x.rid.localeCompare(y.rid));
@@ -162,6 +175,7 @@ function finishProduct(g) {
   g.words = new Set([...g.norms].flatMap(words));
   g.sizes = new Set([...g.norms].flatMap(sizes));
   g.spent = r2(g.buys.reduce((a, b) => a + b.net, 0));
+  g.aliases = [];
   return g;
 }
 
@@ -222,32 +236,38 @@ export function findProduct(text, idx) {
   if (!norm || !idx) return null;
   const exact = idx.byNorm.get(norm);
   if (exact) return { g: exact, fuzzy: false };
+  const named = idx.byAlias?.get(norm);
+  if (named) return { g: named, fuzzy: false, alias: true };
   const w = words(norm);
   if (!w.length) return null;
   const sz = sizes(norm);
   const sizeOk = (g) => !(sz.length && g.sizes.size && !sz.some((s) => g.sizes.has(s)));
   const better = (g, b) => !b || g.count > b.count || (g.count === b.count && g.lastDate > b.lastDate);
-  let best = null;
+  let best = null, bestAlias = false;
   for (const g of idx.list) {
-    if (w.every((x) => g.words.has(x)) && sizeOk(g) && better(g, best)) best = g;
+    if (!sizeOk(g) || !better(g, best)) continue;
+    const i = wordSets(g).findIndex((set) => w.every((x) => set.has(x)));
+    if (i >= 0) { best = g; bestAlias = i > 0; }
   }
-  if (best) return { g: best, fuzzy: false };
+  if (best) return { g: best, fuzzy: false, alias: bestAlias };
   // Nothing has exactly these words: allow small typing mistakes (fewest mistakes wins, then most bought).
   let guess = null;
   for (const g of idx.list) {
     if (!sizeOk(g)) continue;
-    const fix = new Map();
-    let d = 0;
-    for (const x of w) {
-      const c = closestWord(x, g.words);
-      if (!c) { d = -1; break; }
-      d += c.d;
-      if (c.d) fix.set(x, c.word);
-    }
-    if (d <= 0) continue;
-    if (!guess || d < guess.d || (d === guess.d && better(g, guess.g))) guess = { g, d, fix };
+    wordSets(g).forEach((set, i) => {
+      const fix = new Map();
+      let d = 0;
+      for (const x of w) {
+        const c = closestWord(x, set);
+        if (!c) { d = -1; break; }
+        d += c.d;
+        if (c.d) fix.set(x, c.word);
+      }
+      if (d <= 0) return;
+      if (!guess || d < guess.d || (d === guess.d && better(g, guess.g))) guess = { g, d, fix, alias: i > 0 };
+    });
   }
-  return guess ? { g: guess.g, fuzzy: true, fix: guess.fix } : null;
+  return guess ? { g: guess.g, fuzzy: true, fix: guess.fix, alias: guess.alias } : null;
 }
 
 /** The product a typed name most likely means (small typing mistakes allowed), or null. */
@@ -262,7 +282,9 @@ export function fixSpelling(text, idx) {
   if (!m?.fuzzy) return null;
   // How the product writes each word (with its accents), e.g. "mozzarella" -> "Mozzarella" or "MOZZARELLA".
   const shown = new Map();
-  for (const tok of String(m.g.name).split(/[\s/,()-]+/)) { const n = normName(tok); if (n && !shown.has(n)) shown.set(n, tok); }
+  for (const name of [...m.g.aliases.map((a) => a.name), m.g.name]) {   // your own names first: they are written your way
+    for (const tok of String(name).split(/[\s/,()-]+/)) { const n = normName(tok); if (n && !shown.has(n)) shown.set(n, tok); }
+  }
   const out = String(text).split(/(\s+)/).map((tok) => {
     const n = normName(tok);
     const to = m.fix.get(n);
@@ -309,7 +331,16 @@ export function suggestItems(text, idx, others = [], limit = 5) {
     for (const g of idx.list) {
       const r = rank(normName(g.name), [...g.words]);
       const best = r < 0 ? Math.max(-1, ...[...g.norms].map((n) => rank(n, words(n)))) : r;
-      if (best >= 0) { hits.push({ name: g.name, product: g, r: best, i: hits.length }); seen.add(normName(g.name)); }
+      // Your own name for it, when it fits the typed text better ("pasta" -> "pasta tomate", not "K. ROSII PAS.500G").
+      let alias = null;
+      for (const a of g.aliases) {
+        const ra = rank(a.norm, [...a.words]);
+        if (ra >= 0 && (best < 0 || ra < best) && (!alias || ra < alias.r)) alias = { name: a.name, r: ra };
+      }
+      for (const a of g.aliases) seen.add(a.norm);
+      if (alias) hits.push({ name: alias.name, product: g, r: alias.r, i: hits.length });
+      else if (best >= 0) hits.push({ name: g.name, product: g, r: best, i: hits.length });
+      seen.add(normName(g.name));
     }
   }
   for (const name of others) {
@@ -329,7 +360,7 @@ export function searchProducts(idx, text, limit = Infinity) {
   if (!q) return idx.list.slice(0, limit);
   const out = [];
   for (const g of idx.list) {
-    if (normName(g.name).includes(q) || [...g.norms].some((n) => n.includes(q))) out.push(g);
+    if (normName(g.name).includes(q) || [...g.norms].some((n) => n.includes(q)) || g.aliases.some((a) => a.norm.includes(q))) out.push(g);
     if (out.length >= limit) break;
   }
   return out;
@@ -483,7 +514,7 @@ export function estimateList(items, idx, today) {
     const g = m?.g;
     if (!g) return { id: it.id, g: null, est: null };
     const amount = amountFor(it.qty, g);
-    return { id: it.id, g, fuzzy: m.fuzzy, amount, est: r2(amount * g.lastPriced.unitPrice), hint: priceHint(g, today) };
+    return { id: it.id, g, fuzzy: m.fuzzy, alias: Boolean(m.alias), amount, est: r2(amount * g.lastPriced.unitPrice), hint: priceHint(g, today) };
   });
   const priced = rows.filter((r) => r.g);
   const recent = (s) => daysBetween(s.latest.date, today) <= 180;
