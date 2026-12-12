@@ -565,8 +565,9 @@ export function budgetSummary({ month, today, monthly = 0, source = 'max', recei
     let end = addDays(weekStart(d), 6);
     if (end.slice(0, 7) !== month) end = `${month}-${String(dim).padStart(2, '0')}`;
     const n = daysBetween(d, end) + 1;
-    const amount = r2(entries.filter((e) => e.date >= d && e.date <= end).reduce((a, e) => a + e.amount, 0));
-    weeks.push({ from: d, to: end, days: n, spent: amount, allowance: monthly ? r2((monthly * n) / dim) : 0, current: today >= d && today <= end });
+    const inWeek = entries.filter((e) => e.date >= d && e.date <= end);
+    const amount = r2(inWeek.reduce((a, e) => a + e.amount, 0));
+    weeks.push({ from: d, to: end, days: n, spent: amount, count: inWeek.length, allowance: monthly ? r2((monthly * n) / dim) : 0, current: today >= d && today <= end });
     d = addDays(end, 1);
   }
   const outside = r2(spent - weeks.reduce((a, w) => a + w.spent, 0));   // expenses dated outside the month

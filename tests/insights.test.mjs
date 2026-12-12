@@ -287,6 +287,7 @@ test('budget: spent, what is left per day, weeks and shops', () => {
   assert.deepEqual(b.weeks.map((w) => [w.from, w.to]), [
     ['2026-12-01', '2026-12-06'], ['2026-12-07', '2026-12-13'], ['2026-12-14', '2026-12-20'], ['2026-12-21', '2026-12-27'], ['2026-12-28', '2026-12-31']]);
   assert.equal(b.thisWeek.from, '2026-12-07');
+  assert.equal(b.weeks.reduce((a, w) => a + w.count, 0), inMonth.length, 'each week says how many receipts make it up');
   assert.ok(Math.abs(b.weeks.reduce((a, w) => a + w.allowance, 0) - 1200) < 0.05, 'the weeks share the month');
   assert.equal(b.stores[0].store, 'Lidl');
   assert.equal(b.topItems[0].name, 'Cafea macinata 500g');
@@ -294,6 +295,7 @@ test('budget: spent, what is left per day, weeks and shops', () => {
   assert.ok(b.change !== null);
   const byExpenses = budgetSummary({ month, today: TODAY, monthly: 1200, source: 'expenses', receipts: inMonth, expenses: [{ date: '2026-12-02', amount: 50 }] });
   assert.equal(byExpenses.spent, 50);
+  assert.equal(byExpenses.weeks[0].count, 1);
   const past = budgetSummary({ month: '2026-11', today: TODAY, monthly: 1200, receipts: [] });
   assert.equal(past.state, 'past');
   assert.equal(past.daysLeft, 0);

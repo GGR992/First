@@ -15,6 +15,7 @@ const rangeText = (w) => (w.from === w.to ? fmtDate(w.from) : `${fmtDate(w.from)
 
 /** One bar per week: what was spent, with a mark at that week's share of the monthly budget. */
 function weekRows(sum) {
+  const what = sum.used === 'receipts' ? 'receipt' : 'expense';
   const top = Math.max(...sum.weeks.map((w) => Math.max(w.spent, w.allowance)), 1);
   return `<ul class="wk-list">${sum.weeks.map((w) => {
     const over = w.allowance && w.spent > w.allowance;
@@ -26,7 +27,7 @@ function weekRows(sum) {
         <div class="wk-fill${over ? ' over' : ''}" style="width:${(w.spent / top) * 100}%"></div>
         ${w.allowance ? `<i class="wk-mark" style="left:${(w.allowance / top) * 100}%" aria-hidden="true"></i>` : ''}
       </div>
-      ${over ? `<div class="hbar-extra warn-text">⚠ ${money(w.spent - w.allowance, { decimals: 0 })} over this week’s share</div>` : ''}
+      ${w.count ? `<div class="hbar-extra muted">From ${plural(w.count, what)}${over ? ` · <span class="warn-text">⚠ ${money(w.spent - w.allowance, { decimals: 0 })} over this week’s share</span>` : ''}</div>` : ''}
     </li>`;
   }).join('')}</ul>`;
 }
@@ -57,7 +58,7 @@ function listFit(ctx, sum) {
   const fits = left >= est.total;
   return `<a class="card list-fit" href="#/shop?s=list">
     <div><b>Shopping list: about ${rm(est.total)}</b><small>${est.priced} of ${plural(open.length, 'item')} priced</small></div>
-    <span class="${fits ? 'good-text' : 'warn-text'}">${left <= 0 ? '⚠ week used up' : fits ? `✓ fits (${money(left, { decimals: 0 })} left)` : `⚠ ${money(est.total - left, { decimals: 0 })} more than this week’s share`}</span>
+    <span class="${fits ? 'good-text' : 'warn-text'}">${left <= 0 ? `⚠ ${money(sum.thisWeek.spent, { decimals: 0 })} already spent this week` : fits ? `✓ fits (${money(left, { decimals: 0 })} left)` : `⚠ ${money(est.total - left, { decimals: 0 })} more than this week’s share`}</span>
   </a>`;
 }
 
@@ -87,7 +88,7 @@ export function render(ctx) {
     ${listFit(ctx, sum)}
     <div class="card"><div class="card-head"><h2>Each week</h2></div>
       ${weekRows(sum)}
-      <p class="hint left">The mark on each bar is that week’s share of ${money(cfg.monthly)}.${sum.outside ? ` ${money(sum.outside, { decimals: 0 })} is dated outside the month.` : ''}</p></div>
+      <p class="hint left">Each bar is what you already spent that week (${sum.used === 'receipts' ? 'saved receipts' : `${esc(cfg.category)} expenses`}). The shopping list is not counted until you buy it. The mark is that week’s share of ${money(cfg.monthly)}.${sum.outside ? ` ${money(sum.outside, { decimals: 0 })} is dated outside the month.` : ''}</p></div>
     ${sum.stores.length ? `<div class="card"><div class="card-head"><h2>By shop</h2></div>${shopBars(sum)}</div>` : ''}
     ${sum.topItems.length ? `<div class="card"><div class="card-head"><h2>Biggest items</h2></div>
       <table class="table"><tbody>${sum.topItems.map((it) => `<tr><td>${esc(it.name)}</td><td class="muted">${it.times}×</td><td class="num">${rm(it.amount)}</td></tr>`).join('')}</tbody></table></div>` : ''}
