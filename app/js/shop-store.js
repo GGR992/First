@@ -1,5 +1,5 @@
 // The Shop page's own data: the shopping list, the meal plan, recipes, which product names are the same thing,
-// snoozed reminders, closed alerts and the grocery budget.
+// snoozed reminders, closed alerts, the grocery budget and the inventory (what is at home and where).
 // Kept on this phone first (fast, works offline) and shared through the Google Sheet (tab DB_Shop, one row per
 // record). Every record carries the time of its last change ("u"): when two phones change the same thing,
 // the newer change wins.
@@ -8,11 +8,12 @@ import { uid } from './util.js';
 
 const KEY = 'budget.shop';
 const PENDING_KEY = 'budget.shopPending';
-export const COLLECTIONS = ['list', 'meals', 'recipes', 'links', 'aliases', 'marks', 'config'];
+export const COLLECTIONS = ['list', 'meals', 'recipes', 'links', 'aliases', 'marks', 'config', 'stock', 'homes', 'unsorted'];
 
 const readJSON = (k) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
 const writeJSON = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('storage', e); return false; } };
 
+const PLACE = { pantry: 'Pantry', fridge: 'Fridge', freezer: 'Freezer', none: 'None (not kept)' };
 const SLOT = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 const cut = (s, n = 180) => { const t = String(s || ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const dayOf = (ms) => { if (!ms) return ''; const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -25,6 +26,9 @@ export function describe(c, r) {
     case 'recipes': return { name: r.name, details: cut((r.ingredients || []).join(', ')), date: dayOf(r.u), done: '' };
     case 'links': return { name: `${r.a} ${r.same ? '=' : '≠'} ${r.b}`, details: r.same ? 'Same product' : 'Different products', date: dayOf(r.u), done: '' };
     case 'aliases': return { name: r.name, details: `Your name for ${r.product || r.norm}`, date: dayOf(r.u), done: '' };
+    case 'stock': return { name: r.name, details: `${PLACE[r.place] || r.place || ''} · ${r.qty > 0 ? `${r.qty}${r.size ? ` × ${r.size}` : ''}` : 'used up'}`, date: r.added || '', done: r.qty > 0 ? '' : `Used up ${r.out || ''}`.trim() };
+    case 'homes': return { name: r.name || r.id, details: `Usually goes in: ${PLACE[r.place] || r.place}`, date: dayOf(r.u), done: '' };
+    case 'unsorted': return { name: r.store || r.id, details: `Waiting for a place: ${cut((r.items || []).map((x) => x.name).join(', '))}`, date: r.date || '', done: '' };
     case 'marks': return { name: r.id, details: r.stop ? 'Reminder stopped' : r.until ? `Snoozed until ${r.until}` : 'Closed', date: dayOf(r.u), done: '' };
     default: return { name: r.id, details: cut(JSON.stringify({ ...r, id: undefined, u: undefined })), date: dayOf(r.u), done: '' };
   }

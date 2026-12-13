@@ -1,0 +1,81 @@
+// Inventory (pantry, fridge, freezer): guessing places, remembering them, adding and showing stock. Invented data.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { guessPlace, rememberedPlace, putAwayRows, stockAmount, addStock, inventoryView, useSoon, unsortedCount } from '../app/js/shop/inventory.js';
+
+test('guesses a place from receipt names', () => {
+  assert.equal(guessPlace('MOZZARELLA 125G'), 'fridge');
+  assert.equal(guessPlace('IAURT GREC. 2%'), 'fridge');
+  assert.equal(guessPlace('LAPTE 1.5% 1L'), 'fridge');
+  assert.equal(guessPlace('MAZARE CONG. 400G'), 'freezer');
+  assert.equal(guessPlace('Inghetata vanilie'), 'freezer');
+  assert.equal(guessPlace('K. ROSII PAS.500G'), 'pantry');    // tomato paste, not fresh tomatoes
+  assert.equal(guessPlace('PASTE PENNE 500G'), 'pantry');
+  assert.equal(guessPlace('Ulei floarea soarelui'), 'pantry');
+  assert.equal(guessPlace('PUNGA RAFIE'), 'none');
+  assert.equal(guessPlace('GARANTIE SGR'), 'none');
+  assert.equal(guessPlace('Detergent vase'), 'none');
+  assert.equal(guessPlace('ZZZ PRODUS 1'), '');
+});
+
+test('remembers your choice, also for another name of the same product', () => {
+  const homes = [{ id: 'piept pui 1kg', place: 'freezer' }];
+  assert.equal(rememberedPlace('piept pui 1kg', homes), 'freezer');
+  assert.equal(rememberedPlace('altceva', homes), '');
+  const idx = { byNorm: new Map([['piept pui 1.2kg', { key: 'piept pui 1kg', norms: new Set(['piept pui 1kg', 'piept pui 1.2kg']) }]]) };
+  assert.equal(rememberedPlace('piept pui 1.2kg', homes, idx), 'freezer');
+});
+
+test('pieces are counted, weighed things count as one', () => {
+  assert.deepEqual(stockAmount(2, 'buc'), { qty: 2, size: '' });
+  assert.deepEqual(stockAmount(0.854, 'kg'), { qty: 1, size: '0.854 kg' });
+  assert.deepEqual(stockAmount('', ''), { qty: 1, size: '' });
+});
+
+test('receipt lines: same product joined, remembered places folded, guesses explained', () => {
+  const rows = putAwayRows([
+    { name: 'MOZZARELLA 125G', norm: 'mozzarella 125g', qty: 1, unit: 'buc' },
+    { name: 'MOZZARELLA 125G', norm: 'mozzarella 125g', qty: 1, unit: 'buc' },
+    { name: 'LAPTE 1.5% 1L', norm: 'lapte 1.5% 1l', qty: 2, unit: 'buc' },
+    { name: 'XYZ', norm: 'xyz', qty: 1, unit: 'buc' },
+  ], { homes: [{ id: 'lapte 1.5% 1l', place: 'pantry' }] });
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].qty, 2);
+  assert.equal(rows[0].place, 'fridge');
+  assert.equal(rows[0].known, false);
+  assert.equal(rows[1].place, 'pantry');         // your choice wins over the guess
+  assert.equal(rows[1].known, true);
+  assert.equal(rows[2].place, '');
+});
+
+test('adding stock: more of the same, or back after being used up', () => {
+  const a = addStock(null, { key: 'lapte', name: 'Lapte', place: 'fridge', qty: 2 }, '2026-12-13');
+  assert.equal(a.id, 'fridge|lapte');
+  assert.equal(a.qty, 2);
+  const b = addStock(a, { key: 'lapte', name: 'Lapte', place: 'fridge', qty: 1 }, '2026-12-14');
+  assert.equal(b.qty, 3);
+  const c = addStock({ ...b, qty: 0, out: '2026-12-15' }, { key: 'lapte', place: 'fridge', qty: 1 }, '2026-12-16');
+  assert.equal(c.qty, 1);
+  assert.equal(c.out, '');
+  assert.equal(c.name, 'Lapte');
+});
+
+test('what the screen shows: counts, use soon, just ran out, search', () => {
+  const today = '2026-12-13';
+  const stock = [
+    { id: '1', key: 'iaurt', name: 'Iaurt', place: 'fridge', qty: 1, added: '2026-12-04' },
+    { id: '2', key: 'lapte', name: 'Lapte', place: 'fridge', qty: 2, added: '2026-12-11' },
+    { id: '3', key: 'paste', name: 'Paste', place: 'pantry', qty: 2, added: '2026-11-01' },
+    { id: '4', key: 'smantana', name: 'Smantana', place: 'fridge', qty: 0, out: '2026-12-12' },
+    { id: '5', key: 'unt', name: 'Unt', place: 'fridge', qty: 0, out: '2026-10-01' },
+  ];
+  const v = inventoryView(stock, today);
+  assert.deepEqual(v.counts, { all: 3, pantry: 1, fridge: 2, freezer: 0 });
+  assert.deepEqual(v.soon.map((s) => s.id), ['1']);            // the pantry pasta is old but does not go off
+  assert.deepEqual(v.rest.map((s) => s.id), ['2', '3']);
+  assert.deepEqual(v.ranOut.map((s) => s.id), ['4']);          // used up long ago: not shown
+  assert.deepEqual(inventoryView(stock, today, { place: 'pantry' }).rest.map((s) => s.id), ['3']);
+  assert.deepEqual(inventoryView(stock, today, { search: 'lap' }).rest.map((s) => s.id), ['2']);
+  assert.equal(useSoon(stock[1], today), false);
+  assert.equal(unsortedCount([{ items: [1, 2] }, { items: [3] }]), 3);
+});
