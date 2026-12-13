@@ -32,7 +32,7 @@ function row(ctx, e, ins, { snooze = true } = {}) {
   </li>`;
 }
 
-const tracked = (e) => `<li class="rs-line"><span>${esc(e.product.name)}</span><small>${e.snoozed ? `snoozed until ${fmtDate(e.until)}` : `every ~${plural(e.every, 'day')} · next ${fmtDate(e.dueDate)}`}</small></li>`;
+const tracked = (e) => `<li class="rs-line"><span>${esc(e.product.name)}</span><small>${e.atHome ? `${e.atHome} at home · waits until used up` : e.snoozed ? `snoozed until ${fmtDate(e.until)}` : `every ~${plural(e.every, 'day')} · next ${fmtDate(e.dueDate)}`}</small></li>`;
 
 export function render(ctx) {
   const ins = insights(ctx);

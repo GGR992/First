@@ -749,3 +749,18 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 .inv-known .inv-put:first-of-type { margin-top: 8px; }
 .inv-all { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .inv-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* Inventory in the meal planner and the shopping list */
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.tag.blue { background: var(--p0-soft); color: var(--p0); }
+.ml-ing .tag { margin-left: auto; flex: none; align-self: center; }
+.ml-cook h2, .ml-confirm h2 { font-size: 16px; }
+.ml-cook-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.ml-cook-head { display: flex; justify-content: space-between; gap: 8px; }
+.ml-cook-head span { font-weight: 700; flex: none; }
+.ml-bar { height: 6px; background: var(--surface-2); border-radius: 9px; overflow: hidden; margin-top: 6px; }
+.ml-bar > div { height: 100%; background: var(--accent); }
+.ml-cook .btn-row, .ml-confirm .btn-row { justify-content: flex-start; margin-top: 8px; }
+.ml-confirm .btn.grow { flex: 1; }
+.ml-use { align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.ml-use .tag { margin-left: auto; }
+.sl-home { color: var(--accent) !important; font-weight: 600; }

@@ -3,9 +3,10 @@ import { esc, todayISO, round2 } from '../util.js';
 import { emptyState } from '../ui.js';
 import { parseQuickAdd, estimateList, findProduct, fixSpelling, suggestItems, priceHint, searchProducts } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
+import { findInStock, placeInfo } from '../shop/inventory.js';
 import { insights, rm, n2, priceText, plural, CHECK_SVG, addToList, onList, openSheet, shareNote, budgetFor, saveAlias } from './shop-common.js';
 
-function itemRow(it, est) {
+function itemRow(it, est, home = null) {
   const e = est?.byId.get(it.id);
   const h = e?.hint;
   const sub = [it.qty, it.note].filter(Boolean).map(esc).join(' · ');
@@ -21,6 +22,7 @@ function itemRow(it, est) {
       <span class="sl-name">${esc(it.name)}</span>
       ${sub ? `<span class="sl-sub">${sub}</span>` : ''}
       ${price ? `<span class="sl-sub">${price}</span>` : ''}
+      ${home && !it.done ? `<span class="sl-sub sl-home">You have ${esc(home)}</span>` : ''}
     </button>
     ${e?.est != null && !it.done ? `<span class="sl-est" title="At the price paid last time">~${n2(e.est)}</span>` : ''}
   </li>`;
@@ -45,6 +47,16 @@ function estimateCard(ctx, est, count) {
   </div>`;
 }
 
+/** "2 🥫 in the pantry" when the inventory has some of a list item (only a reminder: nothing is blocked). */
+function atHome(ctx, it, idx) {
+  const stock = ctx.shop.all('stock');
+  if (!stock.length) return '';
+  const f = findInStock(it.name, stock, idx);
+  if (!f.have.length) return '';
+  const places = [...new Set(f.have.map((s) => s.place))].map(placeInfo);
+  return `${f.qty} ${places.map((p) => p.icon).join('')}${places.length === 1 ? ` in the ${places[0].label.toLowerCase()}` : ''}`;
+}
+
 export function render(ctx) {
   const ins = insights(ctx);
   const items = ctx.shop.all('list');
@@ -61,7 +73,7 @@ export function render(ctx) {
     ${low.length ? `<div class="stack tight"><h3 class="group-head"><span>Running low</span><a href="#/shop?s=restock">Reminders</a></h3>
       <div class="chips-scroll">${low.map((e) => `<button type="button" class="chip" data-action="sl-low" data-key="${esc(e.product.key)}">＋ ${esc(e.product.name)}</button>`).join('')}</div></div>` : ''}
     ${open.length ? `<div class="card flush"><div class="card-head pad"><h2>To buy <span class="count">${open.length}</span></h2></div>
-      <ul class="sl-list">${open.map((it) => itemRow(it, est)).join('')}</ul></div>`
+      <ul class="sl-list">${open.map((it) => itemRow(it, est, atHome(ctx, it, ins.idx))).join('')}</ul></div>`
     : emptyState(done.length ? 'All bought' : 'Your list is empty', done.length ? 'Everything on the list is in the cart.' : 'Type what you need above, or add a meal’s ingredients from the <a href="#/shop?s=meals">meal planner</a>. Things you buy often appear under <b>Running low</b> once a few receipts are saved.', '', done.length ? '✅' : '🛒')}
     ${estimateCard(ctx, est, open.length)}
     ${done.length ? `<div class="card flush"><div class="card-head pad"><h2>In the cart <span class="count">${done.length}</span></h2>

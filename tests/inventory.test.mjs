@@ -79,3 +79,59 @@ test('what the screen shows: counts, use soon, just ran out, search', () => {
   assert.equal(useSoon(stock[1], today), false);
   assert.equal(unsortedCount([{ items: [1, 2] }, { items: [3] }]), 3);
 });
+
+/* ---------- step 2: recipes and meals ---------- */
+import { findInStock, stockLabel, cookable, mealsToConfirm } from '../app/js/shop/inventory.js';
+
+const home = [
+  { id: 'pantry|fasole boabe 400g', key: 'fasole boabe 400g', name: 'FASOLE BOABE 400G', place: 'pantry', qty: 2, added: '2026-12-10' },
+  { id: 'pantry|ceapa rosie', key: 'ceapa rosie', name: 'CEAPA ROSIE', place: 'pantry', qty: 1, added: '2026-12-10' },
+  { id: 'freezer|piept pui 1kg', key: 'piept pui 1kg', name: 'PIEPT PUI 1KG', place: 'freezer', qty: 1, added: '2026-12-10' },
+  { id: 'fridge|smantana 20%', key: 'smantana 20%', name: 'Smantana 20%', place: 'fridge', qty: 0, out: '2026-12-12' },
+  { id: 'fridge|mozzarella 125g', key: 'mozzarella 125g', name: 'MOZZARELLA 125G', place: 'fridge', qty: 1, added: '2026-12-01' },
+  { id: 'pantry|k. rosii pas.500g', key: 'k. rosii pas.500g', name: 'K. ROSII PAS.500G', place: 'pantry', qty: 1, added: '2026-12-10' },
+];
+
+test('finds recipe ingredients in the inventory', () => {
+  assert.equal(findInStock('500 g fasole', home).qty, 2);
+  assert.equal(findInStock('2 ceapa', home).have[0].id, 'pantry|ceapa rosie');
+  assert.equal(findInStock('piept de pui', home).have[0].place, 'freezer');
+  assert.equal(findInStock('boia', home).have.length, 0);
+  assert.equal(findInStock('smantana', home).out.id, 'fridge|smantana 20%');   // used up: "ran out" label
+  assert.equal(findInStock('mere', home).have.length, 0);                      // short words must match exactly
+  assert.equal(stockLabel(findInStock('fasole', home)), '🥫 Pantry · 2');
+  assert.equal(stockLabel(findInStock('boia', home)), null);
+});
+
+test('finds things by your own name for them (through the products)', () => {
+  const g = { key: 'k. rosii pas.500g', norms: new Set(['k. rosii pas.500g']), aliases: [] };
+  const idx = { byNorm: new Map([['k. rosii pas.500g', g]]), byAlias: new Map([['pasta tomate', [g]]]), list: [g] };
+  assert.equal(findInStock('pasta tomate', home, idx).have[0].id, 'pantry|k. rosii pas.500g');
+});
+
+test('recipes sorted by how much is at home', () => {
+  const recipes = [
+    { name: 'Iahnie', ingredients: ['500 g fasole', '2 ceapa', 'boia', 'pasta de rosii'] },
+    { name: 'Omleta', ingredients: ['mozzarella', 'oua'] },
+    { name: 'Sarmale', ingredients: ['varza', 'orez'] },
+  ];
+  const c = cookable(recipes, home, null, '2026-12-13');
+  // Both have half at home; Omleta first because its mozzarella has been in the fridge 12 days. Nothing of Sarmale.
+  assert.deepEqual(c.map((x) => x.recipe.name), ['Omleta', 'Iahnie']);
+  assert.equal(c[0].soon, true);
+  assert.equal(c[1].have, 2);
+  assert.deepEqual(c[1].missing, ['boia', 'pasta de rosii']);
+});
+
+test('meals of the last days to confirm as cooked', () => {
+  const meals = [
+    { id: 'm1', date: '2026-12-12', name: 'Pui', ingredients: ['piept de pui', 'smantana'] },
+    { id: 'm2', date: '2026-12-13', name: 'Today', ingredients: ['fasole'] },             // not over yet
+    { id: 'm3', date: '2026-12-01', name: 'Old', ingredients: ['fasole'] },               // too long ago
+    { id: 'm4', date: '2026-12-11', name: 'Done', ingredients: ['fasole'], cooked: 'yes' },
+    { id: 'm5', date: '2026-12-11', name: 'Nothing at home', ingredients: ['boia'] },
+  ];
+  const c = mealsToConfirm(meals, home, null, '2026-12-13');
+  assert.deepEqual(c.map((x) => x.meal.id), ['m1']);
+  assert.deepEqual(c[0].uses.map((u) => u.rec.id), ['freezer|piept pui 1kg']);
+});

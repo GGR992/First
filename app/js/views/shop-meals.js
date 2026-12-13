@@ -3,7 +3,8 @@ import { esc, todayISO } from '../util.js';
 import { weekStart, weekDays, addDays, parseIngredient } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
 import { mealsToRevisit, agoText } from '../shop/meals.js';
-import { openSheet, shareNote, addToList, onList, plural, undoAdds, listSnapshot } from './shop-common.js';
+import { findInStock, stockLabel, cookable, mealsToConfirm, placeInfo } from '../shop/inventory.js';
+import { openSheet, shareNote, addToList, onList, plural, undoAdds, listSnapshot, insights } from './shop-common.js';
 
 const SLOTS = [
   { id: 'breakfast', label: 'Breakfast', head: 'Breakfast', icon: '🍳' },
@@ -58,6 +59,39 @@ function recipesCard(ctx) {
       <button type="button" class="btn sm" data-action="ml-plan" data-id="${esc(r.id)}">Plan</button></li>`).join('')}</ul></div>`;
 }
 
+/* ---------- with the inventory: what you can cook, and what you cooked ---------- */
+
+const haveStock = (ctx) => ctx.shop.all('stock').some((x) => x.qty > 0);
+
+function cookCard(ctx) {
+  if (!haveStock(ctx)) return '';
+  const list = cookable(ctx.shop.all('recipes'), ctx.shop.all('stock'), insights(ctx).idx, todayISO());
+  if (!list.length) return '';
+  return `<div class="card ml-cook"><h2>🏠 Cook with what you have</h2>
+    <p class="hint left">Your recipes, sorted by how much of them is already at home.</p>
+    <ul class="ml-cook-list">${list.map((c) => `<li>
+      <div class="ml-cook-head"><b>${esc(c.recipe.name)}</b><span class="good-text">${c.have === c.total ? `All ${c.total} ✓` : `${c.have} of ${c.total}`}</span></div>
+      <small class="hint left">${c.missing.length ? `Missing: ${esc(c.missing.join(', '))}` : 'Everything is at home'}${c.soon ? ' · uses something to eat soon' : ''}</small>
+      <div class="ml-bar"><div style="width:${Math.round((c.have / c.total) * 100)}%"></div></div>
+      <div class="btn-row"><button type="button" class="btn sm" data-action="ml-plan" data-id="${esc(c.recipe.id)}">📅 Plan it</button>
+        ${c.missing.length ? `<button type="button" class="btn sm" data-action="ml-missing" data-id="${esc(c.recipe.id)}">＋ Missing to list</button>` : ''}</div>
+    </li>`).join('')}</ul></div>`;
+}
+
+function confirmCards(ctx) {
+  if (!haveStock(ctx)) return '';
+  const today = todayISO();
+  return mealsToConfirm(ctx.shop.all('meals'), ctx.shop.all('stock'), insights(ctx).idx, today).slice(0, 2).map(({ meal, uses }) => `
+    <div class="card ml-confirm" data-meal="${esc(meal.id)}">
+      <h2>🍳 ${esc(dayLabel(meal.date, { weekday: 'short' }))}: ${esc(meal.name)}</h2>
+      <p class="hint left">Did you cook it? Take what you used out of the inventory:</p>
+      ${uses.map((u) => `<label class="opt-row ml-use"><input type="checkbox" value="${esc(u.rec.id)}" checked>
+        <span>${esc(u.rec.name)}</span><span class="tag">${placeInfo(u.rec.place).icon} ${u.rec.qty} → ${u.rec.qty - 1}</span></label>`).join('')}
+      <div class="btn-row"><button type="button" class="btn sm" data-action="ml-cooked" data-id="${esc(meal.id)}" data-v="no">Not cooked</button>
+        <button type="button" class="btn sm primary grow" data-action="ml-cooked" data-id="${esc(meal.id)}" data-v="yes">Yes, update the inventory</button></div>
+    </div>`).join('');
+}
+
 export function render(ctx) {
   const mon = shown();
   const days = weekDays(mon);
@@ -73,8 +107,10 @@ export function render(ctx) {
       <button type="button" class="icon-btn" data-action="ml-week" data-step="1" aria-label="Next week">›</button>
     </div>
     ${unlisted.length ? `<button type="button" class="btn primary block" data-action="ml-list-week">＋ Put the ingredients of ${plural(unlisted.length, 'meal')} on the list</button>` : ''}
+    ${confirmCards(ctx)}
     ${weekTable(days, meals, today)}
     ${!meals.length && before.length ? `<button type="button" class="btn block" data-action="ml-copy-week">Copy last week’s ${plural(before.length, 'meal')}</button>` : ''}
+    ${cookCard(ctx)}
     ${recipesCard(ctx)}
     ${shareNote(ctx, 'the meal plan')}
   </section>`;
@@ -88,19 +124,29 @@ export function render(ctx) {
  */
 function listMeals(ctx, meals) {
   const rows = [];
+  const stock = ctx.shop.all('stock');
+  const tracked = stock.some((x) => x.qty > 0);
+  const idx = insights(ctx).idx;
   for (const m of meals) {
     for (const line of m.ingredients || []) {
       const { name, qty } = parseIngredient(line);
-      if (name) rows.push({ meal: m, line, name, qty, there: Boolean(onList(ctx, name)) });
+      if (name) rows.push({ meal: m, line, name, qty, there: Boolean(onList(ctx, name)), home: findInStock(line, stock, idx) });
     }
   }
   if (!rows.length) { ctx.toast('No ingredients to add'); return; }
   const groups = meals.filter((m) => rows.some((r) => r.meal === m));
-  const box = (r, i) => `<label class="opt-row ml-ing${r.there ? ' there' : ''}"><input type="checkbox" name="ing" value="${i}" ${r.there ? 'disabled' : 'checked'}>
-    <span>${esc(r.line)}${r.there ? ' <small>already on the list</small>' : ''}</span></label>`;
+  const tag = (r) => {
+    if (r.there) return '';
+    const have = stockLabel(r.home);
+    if (have) return `<span class="tag${r.home.have[0].place === 'freezer' ? ' blue' : ''}">${esc(have)}</span>`;
+    if (r.home.out) return '<span class="tag warn">Ran out</span>';
+    return tracked ? '<span class="tag warn">Not at home</span>' : '';
+  };
+  const box = (r, i) => `<label class="opt-row ml-ing${r.there ? ' there' : ''}"><input type="checkbox" name="ing" value="${i}" ${r.there ? 'disabled' : r.home.have.length ? '' : 'checked'}>
+    <span>${esc(r.line)}${r.there ? ' <small>already on the list</small>' : ''}</span>${tag(r)}</label>`;
   const { form } = openSheet({
     title: 'Which ingredients do you need?',
-    body: `<p class="hint left">Untick what you already have at home. Only the ticked ones go on the shopping list.</p>
+    body: `<p class="hint left">${tracked ? 'Things in your inventory start unticked. Tick them if you want to buy more anyway.' : 'Untick what you already have at home.'} Only the ticked ones go on the shopping list.</p>
       <div class="ml-ing-tools"><button type="button" class="chip" data-all="1">Tick all</button><button type="button" class="chip" data-all="0">Untick all</button></div>
       ${groups.map((m) => `<fieldset class="ml-ing-group"><legend>${esc(m.name)} <small>${dayLabel(m.date, { weekday: 'short', day: 'numeric', month: 'short' })}</small></legend>
         ${rows.map((r, i) => (r.meal === m ? box(r, i) : '')).join('')}</fieldset>`).join('')}`,
@@ -279,4 +325,39 @@ export const actions = {
   },
   'ml-recipe'(el, ctx) { const r = ctx.shop.get('recipes', el.dataset.id); if (r) openRecipe(ctx, r); },
   'ml-plan'(el, ctx) { const r = ctx.shop.get('recipes', el.dataset.id); if (r) planRecipe(ctx, r); },
+  'ml-missing'(el, ctx) {
+    const r = ctx.shop.get('recipes', el.dataset.id);
+    if (!r) return;
+    const stock = ctx.shop.all('stock'), idx = insights(ctx).idx;
+    const before = listSnapshot(ctx);
+    const added = [];
+    ctx.shop.batch(() => {
+      for (const line of r.ingredients || []) {
+        if (findInStock(line, stock, idx).have.length) continue;
+        const { name, qty } = parseIngredient(line);
+        const it = name && addToList(ctx, { name, qty, note: `for ${r.name}`, src: 'meal' });
+        if (it) added.push(it.id);
+      }
+    });
+    ctx.toast(added.length ? `Added ${plural(added.length, 'item')} to the list` : 'They are already on the list', added.length ? { undo: () => undoAdds(ctx, before, added) } : {});
+  },
+  'ml-cooked'(el, ctx) {
+    const m = ctx.shop.get('meals', el.dataset.id);
+    if (!m) return;
+    if (el.dataset.v !== 'yes') {
+      ctx.shop.patch('meals', m.id, { cooked: 'no' });
+      ctx.toast(`${m.name}: not cooked`, { undo: () => ctx.shop.patch('meals', m.id, { cooked: '' }) });
+      return;
+    }
+    const ids = [...(el.closest('.ml-confirm')?.querySelectorAll('input:checked') || [])].map((x) => x.value);
+    const before = ids.map((id) => ctx.shop.get('stock', id)).filter(Boolean);
+    const today = todayISO();
+    ctx.shop.batch(() => {
+      for (const s of before) { const qty = Math.max(0, Number(s.qty) - 1); ctx.shop.put('stock', { ...s, qty, out: qty ? '' : today }); }
+      ctx.shop.patch('meals', m.id, { cooked: 'yes' });
+    });
+    ctx.toast(before.length ? `Took ${plural(before.length, 'item')} out of the inventory` : `${m.name}: cooked`, {
+      undo: () => ctx.shop.batch(() => { before.forEach((s) => ctx.shop.put('stock', s)); ctx.shop.patch('meals', m.id, { cooked: '' }); }),
+    });
+  },
 };
