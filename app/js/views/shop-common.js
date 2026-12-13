@@ -24,7 +24,16 @@ export function insights(ctx) {
   const idx = buildProducts(purchases, links, ctx.shop.all('aliases'));
   const marks = new Map(ctx.shop.all('marks').map((m) => [m.id, m]));
   const closed = new Set([...marks.values()].filter((m) => m.closed).map((m) => m.id));
-  cache = { key, today, purchases, idx, links, marks, alerts: findAlerts(idx, today, closed), restock: restockPlan(idx, today, marks) };
+  const restock = restockPlan(idx, today, marks);
+  // Something you still have at home (inventory) is not due: its reminder waits until it is used up.
+  const stock = ctx.shop.all('stock').filter((s) => s.qty > 0);
+  if (stock.length) {
+    const home = (g) => stock.filter((s) => s.key === g.key || g.norms.has(s.key)).reduce((a, s) => a + Number(s.qty), 0);
+    for (const k of ['due', 'soon']) {
+      restock[k] = restock[k].filter((e) => { const n = home(e.product); if (n) { e.atHome = n; restock.later.push(e); } return !n; });
+    }
+  }
+  cache = { key, today, purchases, idx, links, marks, alerts: findAlerts(idx, today, closed), restock };
   return cache;
 }
 

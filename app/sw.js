@@ -1,7 +1,7 @@
 // Offline support: network-first (so updates show up right away), cache as fallback.
 // The big text-reading files in /vendor/ never change: they are kept in their own cache and served from it first,
 // so an app update does not download them again.
-const CACHE = 'budget-v9';
+const CACHE = 'budget-v10';
 const VENDOR = 'budget-vendor-v1';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',

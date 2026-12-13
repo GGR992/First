@@ -8,6 +8,7 @@
 //   unsorted a saved receipt whose items still need a place:  { id: receipt id, store, date, items: [{ name, norm, qty, unit }] }
 
 import { normName } from '../receipts/names.js';
+import { words, matchProduct, parseIngredient } from './insights.js';
 
 export const PLACES = [
   { id: 'pantry', icon: '🥫', label: 'Pantry' },
@@ -134,3 +135,79 @@ export function inventoryView(stock, today, { place = 'all', search = '' } = {})
 
 /** How many items wait for a place, over all unsorted receipts. */
 export const unsortedCount = (unsorted) => (unsorted || []).reduce((n, u) => n + (u.items?.length || 0), 0);
+
+/* ---------- what is at home for a recipe ---------- */
+
+/** Does a word typed in a recipe fit a word of a product name? Short words must be the same; longer ones may be cut short on the receipt. */
+const wordFits = (typed, w) => typed === w || (typed.length >= 5 && w.length >= 4 && (typed.startsWith(w) || w.startsWith(typed)));
+
+/**
+ * The inventory records an ingredient or list item means ("fasole" -> FASOLE BOABE 400G, "pasta tomate" -> K. ROSII PAS.500G
+ * through your own name for it). Returns { have: records with some left (most first), qty: how many in all,
+ * out: the one used up most recently when nothing is left, or null }.
+ */
+export function findInStock(text, stock, idx = null) {
+  const name = parseIngredient(String(text || '')).name;
+  const none = { have: [], qty: 0, out: null };
+  if (!normName(name)) return none;
+  const g = idx ? matchProduct(name, idx) : null;
+  const typed = words(name);
+  const fits = (s) => {
+    if (g && (s.key === g.key || g.norms?.has(s.key))) return true;
+    if (!typed.length) return normName(s.name) === normName(name);
+    const ws = words(s.name);
+    return typed.every((t) => ws.some((w) => wordFits(t, w)));
+  };
+  const hits = stock.filter((s) => placeInfo(s.place) && s.place !== 'none' && fits(s));
+  const have = hits.filter((s) => s.qty > 0).sort((a, b) => b.qty - a.qty);
+  const out = have.length ? null : hits.filter((s) => s.out).sort((a, b) => b.out.localeCompare(a.out))[0] || null;
+  return { have, qty: have.reduce((a, s) => a + Number(s.qty), 0), out };
+}
+
+/** A short label for an ingredient: "🥫 Pantry · 2", or null when it is not at home. */
+export function stockLabel(found) {
+  if (!found.have.length) return null;
+  const places = [...new Set(found.have.map((s) => s.place))].map((p) => placeInfo(p));
+  return `${places.map((p) => p.icon).join('')} ${places.length === 1 ? places[0].label : 'At home'} · ${found.qty}`;
+}
+
+/**
+ * Your recipes sorted by how much of them is at home: [{ recipe, total, have, missing: [ingredient lines], soon }].
+ * Only recipes with at least one ingredient at home. soon: it uses something from the fridge that should be eaten soon.
+ */
+export function cookable(recipes, stock, idx, today, { limit = 5 } = {}) {
+  const out = [];
+  for (const r of recipes || []) {
+    const lines = (r.ingredients || []).filter((l) => normName(l));
+    if (!lines.length) continue;
+    let have = 0, soon = false;
+    const missing = [];
+    for (const line of lines) {
+      const f = findInStock(line, stock, idx);
+      if (f.have.length) { have++; if (f.have.some((s) => useSoon(s, today))) soon = true; } else missing.push(line);
+    }
+    if (have) out.push({ recipe: r, total: lines.length, have, missing, soon });
+  }
+  return out.sort((a, b) => (b.have / b.total) - (a.have / a.total) || Number(b.soon) - Number(a.soon) || b.have - a.have
+    || String(a.recipe.name).localeCompare(String(b.recipe.name))).slice(0, limit);
+}
+
+/**
+ * Meals of the last few days not confirmed as cooked yet, with the inventory records their ingredients used.
+ * [{ meal, uses: [{ line, rec }] }] (only meals that use something in the inventory).
+ */
+export function mealsToConfirm(meals, stock, idx, today, { days = 3 } = {}) {
+  const from = isoAdd(today, -days);
+  return (meals || []).filter((m) => m.date < today && m.date >= from && !m.cooked && m.ingredients?.length)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((m) => {
+      const uses = [];
+      for (const line of m.ingredients) {
+        const rec = findInStock(line, stock, idx).have[0];
+        if (rec && !uses.some((u) => u.rec.id === rec.id)) uses.push({ line, rec });
+      }
+      return { meal: m, uses };
+    }).filter((x) => x.uses.length);
+}
+
+const isoAdd = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
