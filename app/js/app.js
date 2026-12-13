@@ -170,15 +170,19 @@ function route() {
 // On the Shop page the same place switches between its sections.
 function renderSectionControl(box) {
   const cur = shop.current(ctx);
-  const sec = shop.SECTIONS.find((x) => x.id === cur);
-  const counts = personMenuOpen ? shop.badges(ctx) : {};
+  const inMenu = shop.menuSection(ctx);
+  const sec = shop.SECTIONS.find((x) => x.id === inMenu);
+  const counts = personMenuOpen ? shop.badges(ctx) : shop.ownBadges(ctx);
+  const menuOpen = !shop.BUTTONS.some((x) => x.id === cur);
   box.hidden = false;
   box.className = 'person-wrap section-wrap';
   box.setAttribute('role', 'navigation');
   box.setAttribute('aria-label', 'Shop sections');
-  box.innerHTML = `<button type="button" class="person-btn" data-action="toggle-person-menu" aria-haspopup="true" aria-expanded="${personMenuOpen}">
+  box.innerHTML = `<button type="button" class="person-btn${menuOpen ? '' : ' dim'}" data-action="toggle-person-menu" aria-haspopup="true" aria-expanded="${personMenuOpen}">
       <span class="sec-ico" aria-hidden="true">${sec.icon}</span><b>${sec.label}</b><span class="chev" aria-hidden="true">▾</span></button>
-    ${personMenuOpen ? `<ul class="menu">${shop.SECTIONS.map((x) =>
+    ${shop.BUTTONS.map((x) => `<button type="button" class="person-btn sec-own${x.id === cur ? ' on' : ''}" data-action="shop-section" data-value="${x.id}"${x.id === cur ? ' aria-current="page"' : ''}>
+      <span class="sec-ico" aria-hidden="true">${x.icon}</span><b>${x.label}</b>${counts[x.id] ? `<span class="badge">${counts[x.id]}</span>` : ''}</button>`).join('')}
+    ${personMenuOpen ? `<ul class="menu">${shop.MENU.map((x) =>
       `<li><button type="button" class="menu-item${x.id === cur ? ' on' : ''}" data-action="shop-section" data-value="${x.id}"${x.id === cur ? ' aria-current="page"' : ''}>
         <span class="sec-ico" aria-hidden="true">${x.icon}</span><span>${x.label}</span>${counts[x.id] ? `<span class="badge">${counts[x.id]}</span>` : ''}${x.id === cur ? '<span class="tick" aria-hidden="true">✓</span>' : ''}</button></li>`).join('')}</ul>` : ''}`;
 }
