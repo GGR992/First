@@ -1,15 +1,15 @@
 // Offline support: network-first (so updates show up right away), cache as fallback.
 // The big text-reading files in /vendor/ never change: they are kept in their own cache and served from it first,
 // so an app update does not download them again.
-const CACHE = 'budget-v7';
+const CACHE = 'budget-v8';
 const VENDOR = 'budget-vendor-v1';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
   'js/app.js', 'js/util.js', 'js/store.js', 'js/stats.js', 'js/charts.js', 'js/ui.js', 'js/csv.js', 'js/sync.js', 'js/people-editor.js', 'js/keep-typing.js',
-  'js/script.js', 'js/receipts-store.js', 'js/shop-store.js', 'js/shop/insights.js', 'js/shop/meals.js',
+  'js/script.js', 'js/receipts-store.js', 'js/shop-store.js', 'js/shop/insights.js', 'js/shop/meals.js', 'js/shop/inventory.js',
   'js/views/home.js', 'js/views/current.js', 'js/views/add.js', 'js/views/stats.js', 'js/views/history.js', 'js/views/settings.js', 'js/views/welcome.js',
   'js/views/shop.js', 'js/views/shop-common.js', 'js/views/shop-receipts.js', 'js/views/shop-list.js', 'js/views/shop-meals.js',
-  'js/views/shop-restock.js', 'js/views/shop-budget.js', 'js/views/shop-prices.js',
+  'js/views/shop-inventory.js', 'js/views/shop-restock.js', 'js/views/shop-budget.js', 'js/views/shop-prices.js',
   'js/receipts/names.js', 'js/receipts/profiles.js', 'js/receipts/parse.js', 'js/receipts/lines.js',
   'js/receipts/image.js', 'js/receipts/ocr.js', 'js/receipts/pdf.js', 'js/receipts/read.js',
 ];

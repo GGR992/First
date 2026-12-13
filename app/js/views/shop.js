@@ -1,7 +1,8 @@
-// The Shop page. Six sections, chosen with the button at the top left (where the other pages choose the person):
-// shopping list, receipts, meal planner, restock reminders, grocery budget and prices.
+// The Shop page. Seven sections, chosen with the button at the top left (where the other pages choose the person):
+// shopping list, inventory (pantry, fridge, freezer), receipts, meal planner, restock reminders, grocery budget and prices.
 import * as receipts from './shop-receipts.js';
 import * as list from './shop-list.js';
+import * as inventory from './shop-inventory.js';
 import * as meals from './shop-meals.js';
 import * as restock from './shop-restock.js';
 import * as budget from './shop-budget.js';
@@ -11,6 +12,7 @@ import { insights, needsUpdate, updateNotice, toBuy } from './shop-common.js';
 
 export const SECTIONS = [
   { id: 'list', icon: '🛒', label: 'Shopping list', view: list },
+  { id: 'inventory', icon: '📦', label: 'Inventory', view: inventory },
   { id: 'receipts', icon: '🧾', label: 'Receipts', view: receipts },
   { id: 'meals', icon: '🍽️', label: 'Meal planner', view: meals },
   { id: 'restock', icon: '🔔', label: 'Restock reminders', view: restock },
@@ -36,7 +38,7 @@ export function current(ctx) {
 /** Small counts next to the sections in the menu. */
 export function badges(ctx) {
   const ins = insights(ctx);
-  return { list: toBuy(ctx).length, restock: ins.restock.due.length, prices: ins.alerts.length };
+  return { list: toBuy(ctx).length, inventory: inventory.badge(ctx), restock: ins.restock.due.length, prices: ins.alerts.length };
 }
 
 export function enter(ctx) {

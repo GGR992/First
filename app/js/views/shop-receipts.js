@@ -9,9 +9,11 @@ import { normName, snapName } from '../receipts/names.js';
 import { copyText } from '../script.js';
 import { purchasesFrom, buildProducts, matchProduct, daysBetween } from '../shop/insights.js';
 import { n2, rm, budgetConfig } from './shop-common.js';
+import { queuePutAway, openPutAway } from './shop-inventory.js';
 
 let scan = null;        // the receipt being added: { files, i, phase, res, … }
 let showAll = false;    // list: all months instead of the selected one
+let toSort = [];        // receipts saved in this round whose items still need a place in the inventory
 
 const MAX_FILES = 10;
 const isReceiptFile = (f) => /^image\//.test(f.type) || f.type === 'application/pdf' || /\.(pdf|png|jpe?g|webp|heic|heif)$/i.test(f.name);
@@ -129,6 +131,10 @@ function detailView(ctx, id) {
     <ul class="rc-items card flush">${items.map((it, i) => itemRow(it, i)).join('')}</ul>
     ${adjustCard(r.adjust, r.note)}
     <p class="hint">${items.length} item${items.length === 1 ? '' : 's'} · To correct a receipt, delete it and add it again.</p>
+    ${items.length ? (ctx.shop.get('unsorted', r.id)
+    ? `<button class="btn block" data-action="rc-sort" data-id="${esc(r.id)}">📦 Choose where these items go</button>`
+    : ctx.shop.all('stock').some((x) => x.rid === r.id) ? '<p class="hint">📦 These items are in the inventory.</p>'
+    : `<button class="btn ghost block" data-action="rc-sort" data-id="${esc(r.id)}">📦 Put these items in the inventory</button>`) : ''}
     <button class="btn danger ghost block" data-action="delete-receipt" data-id="${esc(r.id)}">Delete this receipt</button>
   </section>`;
 }
@@ -390,6 +396,7 @@ function startScan(files, ctx) {
   const ok = files.filter(isReceiptFile).slice(0, MAX_FILES);
   if (!ok.length) { ctx.toast('Choose a photo, a screenshot or a PDF'); return; }
   if (files.length > MAX_FILES) ctx.toast(`Reading the first ${MAX_FILES} files`);
+  toSort = [];
   scan = { files: ok, i: 0, phase: 'reading', msg: 'Starting…', pct: 2, res: null, lines: [], source: '', dirty: false, round: 0 };
   readCurrent(ctx);
 }
@@ -400,6 +407,13 @@ function advance(ctx) {
   scan = null;
   ctx.render();
   window.scrollTo(0, 0);
+  sortNext(ctx);
+}
+
+/** After the last receipt is saved: "Where does it go?" for each saved receipt, one after the other. */
+function sortNext(ctx) {
+  const rid = toSort.shift();
+  if (rid) openPutAway(ctx, rid, { then: () => sortNext(ctx) });
 }
 
 function saveCurrent(ctx) {
@@ -419,6 +433,7 @@ function saveCurrent(ctx) {
   })));
   const added = addAsExpense(ctx, saved);
   const ticked = tickBought(ctx, saved);
+  if (queuePutAway(ctx, saved, ctx.receipts.itemsOf(saved.id))) toSort.push(saved.id);
   ctx.toast(`Saved · ${store} · ${rm(saved.total)}${added ? ' · added to the budget' : ''}${ticked ? ` · ${ticked} ticked on your list` : ''}`);
   return true;
 }
@@ -500,8 +515,15 @@ export const actions = {
     const r = ctx.receipts.get(el.dataset.id);
     if (!r || !confirm(`Delete this ${r.store} receipt and its ${r.count} items?`)) return;
     const removed = ctx.receipts.remove(r.id);
+    if (ctx.shop.get('unsorted', r.id)) ctx.shop.del('unsorted', r.id);   // nothing left to put away from it
     ctx.go('shop?s=receipts');
     ctx.toast('Receipt deleted', { undo: () => ctx.receipts.restore(removed) });
+  },
+  'rc-sort'(el, ctx) {
+    const r = ctx.receipts.get(el.dataset.id);
+    if (!r) return;
+    if (!ctx.shop.get('unsorted', r.id)) queuePutAway(ctx, r, ctx.receipts.itemsOf(r.id), { force: true });
+    openPutAway(ctx, r.id);
   },
   'edit-line'(el, ctx) { openLineSheet(ctx, Number(el.dataset.i)); },
   'scan-cancel'(el, ctx) {
