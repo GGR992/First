@@ -8,7 +8,7 @@ import { STORE_CHOICES, profileById } from '../receipts/profiles.js';
 import { normName, snapName } from '../receipts/names.js';
 import { copyText } from '../script.js';
 import { purchasesFrom, buildProducts, matchProduct, daysBetween } from '../shop/insights.js';
-import { n2, rm, budgetConfig } from './shop-common.js';
+import { n2, rm } from './shop-common.js';
 import { queuePutAway, openPutAway } from './shop-inventory.js';
 
 let scan = null;        // the receipt being added: { files, i, phase, res, … }
@@ -127,6 +127,7 @@ function detailView(ctx, id) {
       <div class="rc-head-total">${rm(r.total)}</div>
     </div>
     ${meta ? `<p class="hint left">${meta}</p>` : ''}
+    ${paidWithDetail(ctx, r)}
     ${r.check === 'Check' ? '<p class="callout slim">This receipt was saved with a difference between the items and the total. You can delete it and add it again.</p>' : ''}
     <ul class="rc-items card flush">${items.map((it, i) => itemRow(it, i)).join('')}</ul>
     ${adjustCard(r.adjust, r.note)}
@@ -137,6 +138,16 @@ function detailView(ctx, id) {
     : `<button class="btn ghost block" data-action="rc-sort" data-id="${esc(r.id)}">📦 Put these items in the inventory</button>`) : ''}
     <button class="btn danger ghost block" data-action="delete-receipt" data-id="${esc(r.id)}">Delete this receipt</button>
   </section>`;
+}
+
+function paidWithDetail(ctx, r) {
+  const pw = ctx.shop.get('paidwith', r.id);
+  const exists = pw && ctx.store.tx.some((t) => t.id === pw.tx);
+  return `<div class="card rc-budget">
+    <label class="field compact rc-payer"><span>Paid with</span>
+      ${paidWithSelect(ctx, r.date.slice(0, 7), exists ? pw.tx : '', `data-pw="${esc(r.id)}"`)}</label>
+    ${pw && !exists ? `<p class="hint left">Was: ${esc(pw.name)} (that expense is no longer in the budget)</p>` : ''}
+  </div>`;
 }
 
 /* ---------- adding: reading ---------- */
@@ -259,7 +270,7 @@ function reviewView(ctx) {
       <button class="btn" data-action="edit-line" data-i="-1">+ Add a line</button></div>
     ${res.items.length ? `<ul class="rc-items card flush">${res.items.map((it, i) => itemRow(it, i, { editable: true, problem: prob.get(i) || '' })).join('')}</ul>` : emptyState('No lines found', 'Add the items by hand, or go back and try another picture.', '<button class="btn" data-action="edit-line" data-i="-1">Add a line</button>')}
     ${adjustCard(res.adjust, res.adjustNote)}
-    ${expenseBox(ctx)}
+    ${paidWithBox(ctx)}
     <details class="card rc-raw"><summary>Text that was read</summary>
       <pre>${esc((scan.lines || []).join('\n'))}</pre>
       <div class="btn-row wrap"><button class="btn" data-action="copy-lines">Copy text</button>
@@ -431,10 +442,10 @@ function saveCurrent(ctx) {
     name: it.name, norm: normName(it.name), qty: it.qty, unit: it.unit, unitPrice: it.unitPrice, amount: it.amount,
     discount: it.discount, net: it.net, vat: it.vat, section: it.section, code: it.code,
   })));
-  const added = addAsExpense(ctx, saved);
+  const pw = setPaidWith(ctx, saved, scan.paidWith);
   const ticked = tickBought(ctx, saved);
   if (queuePutAway(ctx, saved, ctx.receipts.itemsOf(saved.id))) toSort.push(saved.id);
-  ctx.toast(`Saved · ${store} · ${rm(saved.total)}${added ? ' · added to the budget' : ''}${ticked ? ` · ${ticked} ticked on your list` : ''}`);
+  ctx.toast(`Saved · ${store} · ${rm(saved.total)}${pw ? ` · paid with ${pw.name}` : ''}${ticked ? ` · ${ticked} ticked on your list` : ''}`);
   return true;
 }
 
@@ -450,37 +461,56 @@ function tickBought(ctx, rc) {
   return n;
 }
 
-/* ---------- also an expense in the budget (a choice remembered on this phone) ---------- */
+/* ---------- "Paid with": which of the month's expenses (budgets) the receipt was paid from ----------
+   Only a note on the receipt: nothing is added to the budget and nothing is counted.
+   Kept in DB_Shop (kind "paidwith", id = receipt id), so both phones see it. The last choice is
+   remembered on this phone by name (e.g. "Joint mancare"), so next month's line with that name is picked. */
 
-const EXP_KEY = 'budget.rcExpense';
-function expensePref(ctx) {
-  let p = {};
-  try { p = JSON.parse(localStorage.getItem(EXP_KEY)) || {}; } catch { /* ignore */ }
-  const people = ctx.store.settings.people.filter(Boolean);
-  const payer = people.includes(p.payer) ? p.payer : people.includes(ctx.state.person) ? ctx.state.person : people[0] || '';
-  return { on: Boolean(p.on), payer };
-}
-function setExpensePref(patch, ctx) {
-  try { localStorage.setItem(EXP_KEY, JSON.stringify({ ...expensePref(ctx), ...patch })); } catch { /* ignore */ }
+const PW_KEY = 'budget.rcPaidWith';
+const lastPaidWith = () => { try { return localStorage.getItem(PW_KEY) || ''; } catch { return ''; } };
+const rememberPaidWith = (name) => { try { localStorage.setItem(PW_KEY, name); } catch { /* ignore */ } };
+
+/** The expenses of the month a receipt belongs to, to choose from. */
+export function paidWithChoices(tx, month) {
+  return tx.filter((t) => t.type === 'expense' && t.month === month)
+    .sort((a, b) => a.description.localeCompare(b.description) || b.amount - a.amount);
 }
 
-function expenseBox(ctx) {
-  const pref = expensePref(ctx);
-  const people = ctx.store.settings.people.filter(Boolean);
+/** Which expense to pick first: the one with the name chosen last time, if this month has it. */
+export function defaultPaidWith(choices, lastName) {
+  const n = String(lastName || '').trim().toLowerCase();
+  return (n && choices.find((t) => t.description.trim().toLowerCase() === n)) || null;
+}
+
+function paidWithSelect(ctx, month, selectedId, attr) {
+  const choices = paidWithChoices(ctx.store.tx, month);
+  const people = ctx.store.settings.people.filter(Boolean).length > 1;
+  return `<select ${attr}>
+    <option value="">— Not chosen —</option>
+    ${choices.map((t) => `<option value="${esc(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${esc(t.description || t.category)} · ${esc(t.category)} · ${esc(money(t.amount, { decimals: 0 }))}${people && t.payer ? ` · ${esc(t.payer)}` : ''}</option>`).join('')}
+  </select>${!choices.length ? `<span class="hint left">No expenses in ${esc(monthLabel(month))} yet.</span>` : ''}`;
+}
+
+function paidWithBox(ctx) {
+  const month = (scan.res.date || todayISO()).slice(0, 7);
+  const choices = paidWithChoices(ctx.store.tx, month);
+  // First time, or the date moved to another month: pick the expense with last time's name.
+  if (scan.paidWith === undefined || (scan.paidWith && !choices.some((t) => t.id === scan.paidWith))) {
+    scan.paidWith = defaultPaidWith(choices, lastPaidWith())?.id || '';
+  }
   return `<div class="card rc-budget">
-    <label class="opt-row"><input type="checkbox" data-x="on" ${pref.on ? 'checked' : ''}>
-      <span>Also add the total to the budget as an expense in <b>${esc(budgetConfig(ctx).category)}</b></span></label>
-    ${people.length > 1 ? `<label class="field compact rc-payer"${pref.on ? '' : ' hidden'}><span>Paid by</span>
-      <select data-x="payer">${people.map((p) => `<option ${p === pref.payer ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}
+    <label class="field compact rc-payer"><span>Paid with (which expense the money came from)</span>
+      ${paidWithSelect(ctx, month, scan.paidWith, 'data-x="paidwith"')}</label>
+    <p class="hint left">Only a note on the receipt. Nothing is added to the budget.</p>
   </div>`;
 }
 
-function addAsExpense(ctx, rc) {
-  const pref = expensePref(ctx);
-  if (!pref.on) return false;
-  ctx.store.add({ type: 'expense', description: rc.store, category: budgetConfig(ctx).category, amount: rc.total, date: rc.date,
-    month: rc.date.slice(0, 7), payer: pref.payer, paid: true }).catch(() => {});
-  return true;
+/** Saves (or clears) the "Paid with" note of a receipt. */
+function setPaidWith(ctx, rc, txId) {
+  const t = txId ? ctx.store.tx.find((x) => x.id === txId) : null;
+  if (!t) { if (ctx.shop.get('paidwith', rc.id)) ctx.shop.batch(() => ctx.shop.del('paidwith', rc.id)); return null; }
+  rememberPaidWith(t.description);
+  return ctx.shop.batch(() => ctx.shop.put('paidwith', { id: rc.id, tx: t.id, name: t.description || t.category, store: rc.store, date: rc.date, total: rc.total }));
 }
 
 /* ---------- section contract (see shop.js) ---------- */
@@ -498,12 +528,12 @@ export function mount(root, ctx) {
   const input = root.querySelector('#rc-file');
   if (input) input.addEventListener('change', () => { const files = [...input.files]; input.value = ''; if (files.length) startScan(files, ctx); });
   root.querySelectorAll('[data-f]').forEach((el) => el.addEventListener('change', () => onField(el, ctx)));
-  root.querySelectorAll('[data-x]').forEach((el) => el.addEventListener('change', () => {
-    if (el.dataset.x === 'on') {
-      setExpensePref({ on: el.checked }, ctx);
-      const payer = root.querySelector('.rc-payer');
-      if (payer) payer.hidden = !el.checked;
-    } else setExpensePref({ payer: el.value }, ctx);
+  root.querySelectorAll('[data-x="paidwith"]').forEach((el) => el.addEventListener('change', () => { if (scan) scan.paidWith = el.value; }));
+  root.querySelectorAll('[data-pw]').forEach((el) => el.addEventListener('change', () => {
+    const r = ctx.receipts.get(el.dataset.pw);
+    if (!r) return;
+    const pw = setPaidWith(ctx, r, el.value);
+    ctx.toast(pw ? `Paid with ${pw.name}` : 'Paid with: not chosen');
   }));
 }
 
@@ -516,6 +546,7 @@ export const actions = {
     if (!r || !confirm(`Delete this ${r.store} receipt and its ${r.count} items?`)) return;
     const removed = ctx.receipts.remove(r.id);
     if (ctx.shop.get('unsorted', r.id)) ctx.shop.del('unsorted', r.id);   // nothing left to put away from it
+    if (ctx.shop.get('paidwith', r.id)) ctx.shop.del('paidwith', r.id);
     ctx.go('shop?s=receipts');
     ctx.toast('Receipt deleted', { undo: () => ctx.receipts.restore(removed) });
   },

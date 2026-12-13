@@ -8,7 +8,7 @@ import { uid } from './util.js';
 
 const KEY = 'budget.shop';
 const PENDING_KEY = 'budget.shopPending';
-export const COLLECTIONS = ['list', 'meals', 'recipes', 'links', 'aliases', 'marks', 'config', 'stock', 'homes', 'unsorted'];
+export const COLLECTIONS = ['list', 'meals', 'recipes', 'links', 'aliases', 'marks', 'config', 'stock', 'homes', 'unsorted', 'paidwith'];
 
 const readJSON = (k) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
 const writeJSON = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('storage', e); return false; } };
@@ -29,6 +29,7 @@ export function describe(c, r) {
     case 'stock': return { name: r.name, details: `${PLACE[r.place] || r.place || ''} · ${r.qty > 0 ? `${r.qty}${r.size ? ` × ${r.size}` : ''}` : 'used up'}`, date: r.added || '', done: r.qty > 0 ? '' : `Used up ${r.out || ''}`.trim() };
     case 'homes': return { name: r.name || r.id, details: `Usually goes in: ${PLACE[r.place] || r.place}`, date: dayOf(r.u), done: '' };
     case 'unsorted': return { name: r.store || r.id, details: `Waiting for a place: ${cut((r.items || []).map((x) => x.name).join(', '))}`, date: r.date || '', done: '' };
+    case 'paidwith': return { name: r.store || r.id, details: `Paid with: ${r.name || ''} · ${r.total ?? ''}`, date: r.date || '', done: '' };
     case 'marks': return { name: r.id, details: r.stop ? 'Reminder stopped' : r.until ? `Snoozed until ${r.until}` : 'Closed', date: dayOf(r.u), done: '' };
     default: return { name: r.id, details: cut(JSON.stringify({ ...r, id: undefined, u: undefined })), date: dayOf(r.u), done: '' };
   }
