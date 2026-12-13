@@ -538,6 +538,12 @@ button.rc-main { cursor: pointer; }
 .menu-item .badge { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; text-align: center; }
 .menu-item .badge + .tick { margin-left: 8px; }
 .section-wrap .menu { min-width: 250px; }
+.section-wrap { display: flex; align-items: center; gap: 8px; }
+.section-wrap .person-btn { flex: 0 1 auto; min-width: 0; }
+.section-wrap .person-btn.dim b { color: var(--muted); font-weight: 600; }
+.section-wrap .sec-own { flex: none; padding-right: 12px; }
+.section-wrap .sec-own.on { background: var(--accent); color: var(--accent-ink); }
+.section-wrap .sec-own .badge { min-width: 20px; padding: 1px 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; text-align: center; }
 .section-wrap .menu-item > span:nth-child(2) { white-space: nowrap; }
 #sl-input::-webkit-calendar-picker-indicator { display: none !important; }
 body[data-tab="shop"]:not([data-section="receipts"]):not([data-section="budget"]) .month-switch { display: none; }

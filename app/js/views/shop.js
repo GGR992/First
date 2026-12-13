@@ -1,5 +1,6 @@
-// The Shop page. Seven sections, chosen with the button at the top left (where the other pages choose the person):
-// shopping list, inventory (pantry, fridge, freezer), receipts, meal planner, restock reminders, grocery budget and prices.
+// The Shop page. Seven sections, chosen with the menu at the top left (where the other pages choose the person):
+// shopping list, receipts, meal planner, restock reminders, grocery budget and prices. The inventory (pantry, fridge, freezer) has its own
+// button next to the menu, so it opens in one tap.
 import * as receipts from './shop-receipts.js';
 import * as list from './shop-list.js';
 import * as inventory from './shop-inventory.js';
@@ -12,7 +13,7 @@ import { insights, needsUpdate, updateNotice, toBuy } from './shop-common.js';
 
 export const SECTIONS = [
   { id: 'list', icon: '🛒', label: 'Shopping list', view: list },
-  { id: 'inventory', icon: '📦', label: 'Inventory', view: inventory },
+  { id: 'inventory', icon: '📦', label: 'Inventory', view: inventory, own: true },   // its own button next to the menu (one tap)
   { id: 'receipts', icon: '🧾', label: 'Receipts', view: receipts },
   { id: 'meals', icon: '🍽️', label: 'Meal planner', view: meals },
   { id: 'restock', icon: '🔔', label: 'Restock reminders', view: restock },
@@ -21,8 +22,17 @@ export const SECTIONS = [
 ];
 const BY_ID = new Map(SECTIONS.map((s) => [s.id, s]));
 const KEY = 'budget.shopSection';
+const MENU_KEY = 'budget.shopMenuSection';
 let last = 'list';
+let lastInMenu = 'list';   // the menu shows this while a section with its own button (Inventory) is open
 try { const v = localStorage.getItem(KEY); if (BY_ID.has(v)) last = v; } catch { /* ignore */ }
+try { const v = localStorage.getItem(MENU_KEY); if (BY_ID.has(v) && !BY_ID.get(v).own) lastInMenu = v; } catch { /* ignore */ }
+
+/** The sections listed in the menu (the others have their own button). */
+export const MENU = SECTIONS.filter((s) => !s.own);
+export const BUTTONS = SECTIONS.filter((s) => s.own);
+/** The section named on the menu button: the open one, or the menu section used last. */
+export const menuSection = (ctx) => { const id = current(ctx); return BY_ID.get(id).own ? lastInMenu : id; };
 
 const params = (ctx) => new URLSearchParams(ctx.state.query);
 
@@ -35,6 +45,9 @@ export function current(ctx) {
   return BY_ID.has(s) ? s : last;
 }
 
+/** The count on the Inventory button (cheap: shown all the time). */
+export const ownBadges = (ctx) => ({ inventory: inventory.badge(ctx) });
+
 /** Small counts next to the sections in the menu. */
 export function badges(ctx) {
   const ins = insights(ctx);
@@ -44,6 +57,7 @@ export function badges(ctx) {
 export function enter(ctx) {
   const id = current(ctx);
   if (id !== last) { last = id; try { localStorage.setItem(KEY, id); } catch { /* ignore */ } }
+  if (!BY_ID.get(id).own && id !== lastInMenu) { lastInMenu = id; try { localStorage.setItem(MENU_KEY, id); } catch { /* ignore */ } }
   // Not on every visit: only when something may have changed.
   const stale = (s) => s.waiting || Date.now() - s.status.lastPull > 20000;
   if (stale(ctx.receipts)) ctx.receipts.sync();
