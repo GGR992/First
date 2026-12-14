@@ -4,7 +4,7 @@ import { esc, fmtDate, todayISO } from '../util.js';
 import { emptyState } from '../ui.js';
 import { normName } from '../receipts/names.js';
 import { matchProduct } from '../shop/insights.js';
-import { PLACES, STORAGE, RECENT_DAYS, placeInfo, putAwayRows, addStock, stockId, inventoryView, daysSince, unsortedCount } from '../shop/inventory.js';
+import { PLACES, STORAGE, RECENT_DAYS, placeInfo, putAwayRows, addStock, stockId, inventoryView, daysSince, unsortedCount, readAmount, showQty, roundQty } from '../shop/inventory.js';
 import { insights, plural, openSheet, shareNote, onList, addToList, listSnapshot, undoAdds } from './shop-common.js';
 
 const KEY = 'budget.invPlace';
@@ -29,7 +29,7 @@ function row(ctx, s, today, { soon = false } = {}) {
       <span class="inv-name">${esc(s.name)}</span><small class="${soon ? 'warn-text' : ''}">${esc(sub)}</small></button>
     <div class="inv-step">
       <button type="button" data-action="inv-minus" data-id="${esc(s.id)}" aria-label="Used one ${esc(s.name)}">−</button>
-      <b aria-label="How many">${s.qty}</b>
+      <b aria-label="How many">${showQty(s.qty)}</b>
       <button type="button" data-action="inv-plus" data-id="${esc(s.id)}" aria-label="One more ${esc(s.name)}">+</button>
     </div>
   </li>`;
@@ -105,7 +105,7 @@ function change(ctx, puts = [], dels = []) {
 function step(ctx, id, by) {
   const s = ctx.shop.get('stock', id);
   if (!s) return;
-  const qty = Math.max(0, (Number(s.qty) || 0) + by);
+  const qty = Math.max(0, roundQty((Number(s.qty) || 0) + by));
   const undo = change(ctx, [{ ...s, qty, out: qty ? '' : todayISO(), added: by > 0 && !(s.qty > 0) ? todayISO() : s.added }]);
   if (!qty) ctx.toast(`${s.name}: used up`, { undo });
 }
@@ -117,7 +117,7 @@ function openItem(ctx, s) {
     body: `<label class="field"><span>Name</span><input name="name" maxlength="80" value="${esc(s?.name || '')}" autocomplete="off" required></label>
       <div class="field"><span>Where is it?</span>${placeTiles('place', s?.place || (filter !== 'all' ? filter : ''), STORAGE)}</div>
       <div class="inv-row2">
-        <label class="field"><span>How many</span><input name="qty" type="number" inputmode="numeric" min="0" step="1" value="${s ? s.qty : 1}"></label>
+        <label class="field"><span>How many</span><input name="qty" inputmode="decimal" autocomplete="off" value="${s ? showQty(s.qty) : 1}"></label>
         <label class="field"><span>Size <small>(optional)</small></span><input name="size" maxlength="30" placeholder="e.g. 500 g" value="${esc(s?.size || '')}"></label>
       </div>`,
     submit: s ? 'Save' : 'Add',
@@ -126,8 +126,9 @@ function openItem(ctx, s) {
     onSubmit(f, showError) {
       const name = f.name.value.trim();
       const place = f.place.value;
-      const qty = Math.max(0, Math.round(Number(f.qty.value) || 0));
+      const qty = readAmount(f.qty.value);
       if (!name) { showError('Write a name'); return false; }
+      if (qty === null) { showError('Write how many as a number (halves are fine: 0.5)'); return false; }
       if (!place) { showError('Choose the pantry, the fridge or the freezer'); return false; }
       const size = f.size.value.trim();
       const today = todayISO();
