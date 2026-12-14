@@ -136,7 +136,7 @@ test('meals of the last days to confirm as cooked', () => {
   assert.deepEqual(c[0].uses.map((u) => u.rec.id), ['freezer|piept pui 1kg']);
 });
 
-import { readAmount, showQty, leaveInStock, usedGuess } from '../app/js/shop/inventory.js';
+import { readAmount, showQty } from '../app/js/shop/inventory.js';
 
 test('reads amounts you type, halves too', () => {
   assert.equal(readAmount('2'), 2);
@@ -154,17 +154,3 @@ test('reads amounts you type, halves too', () => {
   assert.equal(showQty(2), '2');
 });
 
-test('after cooking: keeps what is left, or marks it as ran out', () => {
-  const salam = { id: 'fridge|salam', name: 'SALAM', place: 'fridge', qty: 1, out: '' };
-  assert.deepEqual(leaveInStock(salam, 0.5, '2026-12-14'), { ...salam, qty: 0.5, out: '' });   // half left
-  assert.deepEqual(leaveInStock(salam, 0, '2026-12-14'), { ...salam, qty: 0, out: '2026-12-14' });
-  const oua = { id: 'fridge|oua', name: 'OUA', place: 'fridge', qty: 10, out: '' };
-  assert.equal(leaveInStock(oua, 10 - 2, '2026-12-14').qty, 8);   // used 2 eggs, not 1
-});
-
-test('guesses how much a meal used from its ingredient line', () => {
-  assert.equal(usedGuess('2 oua'), 2);
-  assert.equal(usedGuess('3 buc oua'), 3);
-  assert.equal(usedGuess('salam'), 1);
-  assert.equal(usedGuess('500 g fasole'), 1);   // grams are not pieces: one pack
-});

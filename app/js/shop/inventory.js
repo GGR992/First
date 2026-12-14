@@ -235,18 +235,3 @@ export function readAmount(text) {
 /** An amount for showing: 2, 0.5, 1.25 (no trailing zeros). */
 export const showQty = (n) => String(roundQty(Number(n) || 0));
 
-/**
- * After cooking: the stock record with `left` of it still at home (0 = used up, marked as ran out today).
- * `left` may be more than the record said (you had more than the app knew).
- */
-export function leaveInStock(rec, left, today) {
-  const qty = Math.max(0, roundQty(left));
-  return { ...rec, qty, out: qty ? '' : today };
-}
-
-/** How much of a thing a meal probably used: the count in the ingredient line ("2 oua", "3 buc oua"), else 1. */
-export function usedGuess(line) {
-  const q = String(parseIngredient(String(line || '')).qty || '').replace(/\s*(buc|bucati|pcs|x)\.?$/i, '');
-  const n = readAmount(q);
-  return n && n > 0 ? n : 1;
-}

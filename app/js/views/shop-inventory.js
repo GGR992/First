@@ -110,8 +110,11 @@ function step(ctx, id, by) {
   if (!qty) ctx.toast(`${s.name}: used up`, { undo });
 }
 
-/** The add / change sheet. s: a stock record, or null to add something new. */
-function openItem(ctx, s) {
+/**
+ * The add / change sheet. s: a stock record, or null to add something new.
+ * Also opened from the meal planner; saved(id) is called after a change is saved (id: the record, maybe in a new place).
+ */
+export function openItem(ctx, s, { saved } = {}) {
   const { form } = openSheet({
     title: s ? s.name : 'Add to the inventory',
     body: `<label class="field"><span>Name</span><input name="name" maxlength="80" value="${esc(s?.name || '')}" autocomplete="off" required></label>
@@ -134,10 +137,11 @@ function openItem(ctx, s) {
       const today = todayISO();
       if (s) {
         // Same place: just update. Another place: it moves (joining the same thing already there).
-        if (place === s.place) { change(ctx, [{ ...s, name, qty, size, out: qty ? '' : s.out || today }]); return true; }
+        if (place === s.place) { saved?.(s.id); change(ctx, [{ ...s, name, qty, size, out: qty ? '' : s.out || today }]); return true; }
         const there = ctx.shop.get('stock', stockId(place, s.key));
         const moved = there ? { ...there, name, qty: (there.qty > 0 ? Number(there.qty) : 0) + qty, size: size || there.size, out: '' }
           : { ...s, id: stockId(place, s.key), place, name, qty, size };
+        saved?.(moved.id);   // first: saving redraws the screen
         const undo = change(ctx, [moved], [['stock', s.id]]);
         rememberPlace(ctx, s.key, name, place);
         ctx.toast(`Moved to the ${placeInfo(place).label.toLowerCase()}`, { undo });

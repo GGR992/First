@@ -761,12 +761,8 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 .ml-bar > div { height: 100%; background: var(--accent); }
 .ml-cook .btn-row, .ml-confirm .btn-row { justify-content: flex-start; margin-top: 8px; }
 .ml-confirm .btn.grow { flex: 1; }
-.ml-use { padding: 8px 0; border-top: 1px solid var(--line); }
-.ml-use .opt-row { align-items: center; }
+.ml-use { align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .ml-use .tag { margin-left: auto; }
-.ml-amt { display: flex; gap: 14px; margin: 6px 0 0 30px; font-size: 13px; color: var(--muted); }
-.ml-amt label { display: flex; align-items: center; gap: 6px; }
-.ml-amt input { width: 58px; padding: 6px 8px; font-size: 16px; text-align: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; }
-.ml-amt input.bad { border-color: var(--warn); background: var(--warn-soft); }
-.ml-amt-hint { font-size: 12px; margin-top: 6px; }
+.ml-use-name { background: none; border: 0; padding: 2px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted var(--muted); text-underline-offset: 4px; }
+.ml-use-name span { color: var(--muted); font-size: 12px; }
 .sl-home { color: var(--accent) !important; font-weight: 600; }
