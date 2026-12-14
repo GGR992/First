@@ -763,4 +763,6 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 .ml-confirm .btn.grow { flex: 1; }
 .ml-use { align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .ml-use .tag { margin-left: auto; }
+.ml-use-name { background: none; border: 0; padding: 2px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted var(--muted); text-underline-offset: 4px; }
+.ml-use-name span { color: var(--muted); font-size: 12px; }
 .sl-home { color: var(--accent) !important; font-weight: 600; }

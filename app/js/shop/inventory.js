@@ -211,3 +211,27 @@ export function mealsToConfirm(meals, stock, idx, today, { days = 3 } = {}) {
 }
 
 const isoAdd = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+/* ---------- amounts you type: "2", "0.5", "0,5", "1/2", "½", "1 1/2" ---------- */
+
+const HALVES = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 };
+
+/** Amounts are kept with at most 2 decimals (0.1 + 0.2 must not show as 0.30000000000000004). */
+export const roundQty = (n) => Math.round(Number(n) * 100) / 100;
+
+/** A typed amount as a number (0 or more), or null when it is not a number. */
+export function readAmount(text) {
+  let t = String(text ?? '').trim().replace(',', '.');
+  if (!t) return null;
+  let n = 0;
+  t = t.replace(/[½¼¾⅓⅔]/g, (c) => { n += HALVES[c]; return ' '; }).trim();
+  const m = t.match(/^(\d+(?:\.\d+)?)?\s*(?:(\d+)\s*\/\s*(\d+))?$/);
+  if (!m || (!m[1] && !m[2] && !n)) return null;
+  if (m[1]) n += Number(m[1]);
+  if (m[2]) { if (!Number(m[3])) return null; n += Number(m[2]) / Number(m[3]); }
+  return roundQty(n);
+}
+
+/** An amount for showing: 2, 0.5, 1.25 (no trailing zeros). */
+export const showQty = (n) => String(roundQty(Number(n) || 0));
+

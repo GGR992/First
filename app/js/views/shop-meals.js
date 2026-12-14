@@ -3,7 +3,8 @@ import { esc, todayISO } from '../util.js';
 import { weekStart, weekDays, addDays, parseIngredient } from '../shop/insights.js';
 import { normName } from '../receipts/names.js';
 import { mealsToRevisit, agoText } from '../shop/meals.js';
-import { findInStock, stockLabel, cookable, mealsToConfirm, placeInfo } from '../shop/inventory.js';
+import { findInStock, stockLabel, cookable, mealsToConfirm, placeInfo, showQty, roundQty } from '../shop/inventory.js';
+import { openItem } from './shop-inventory.js';
 import { openSheet, shareNote, addToList, onList, plural, undoAdds, listSnapshot, insights } from './shop-common.js';
 
 const SLOTS = [
@@ -78,6 +79,10 @@ function cookCard(ctx) {
     </li>`).join('')}</ul></div>`;
 }
 
+// Things you already corrected by tapping their name in "Did you cook it?" ('meal id|stock id'): their amount is
+// what is left now, so "Yes, update the inventory" must not take one more out (their box starts unticked).
+const fixedHere = new Set();
+
 function confirmCards(ctx) {
   if (!haveStock(ctx)) return '';
   const today = todayISO();
@@ -85,8 +90,9 @@ function confirmCards(ctx) {
     <div class="card ml-confirm" data-meal="${esc(meal.id)}">
       <h2>🍳 ${esc(dayLabel(meal.date, { weekday: 'short' }))}: ${esc(meal.name)}</h2>
       <p class="hint left">Did you cook it? Take what you used out of the inventory:</p>
-      ${uses.map((u) => `<label class="opt-row ml-use"><input type="checkbox" value="${esc(u.rec.id)}" checked>
-        <span>${esc(u.rec.name)}</span><span class="tag">${placeInfo(u.rec.place).icon} ${u.rec.qty} → ${u.rec.qty - 1}</span></label>`).join('')}
+      ${uses.map((u) => { const fixed = fixedHere.has(`${meal.id}|${u.rec.id}`); return `<div class="opt-row ml-use"><input type="checkbox" value="${esc(u.rec.id)}"${fixed ? '' : ' checked'} aria-label="Take ${esc(u.rec.name)} out">
+        <button type="button" class="ml-use-name" data-action="ml-edit-stock" data-id="${esc(u.rec.id)}" data-meal="${esc(meal.id)}" title="Change it in the inventory">${esc(u.rec.name)} <span aria-hidden="true">✎</span></button>
+        <span class="tag">${placeInfo(u.rec.place).icon} ${fixed ? `${showQty(u.rec.qty)} left ✓` : `${showQty(u.rec.qty)} → ${showQty(Math.max(0, u.rec.qty - 1))}`}</span></div>`; }).join('')}
       <div class="btn-row"><button type="button" class="btn sm" data-action="ml-cooked" data-id="${esc(meal.id)}" data-v="no">Not cooked</button>
         <button type="button" class="btn sm primary grow" data-action="ml-cooked" data-id="${esc(meal.id)}" data-v="yes">Yes, update the inventory</button></div>
     </div>`).join('');
@@ -341,6 +347,11 @@ export const actions = {
     });
     ctx.toast(added.length ? `Added ${plural(added.length, 'item')} to the list` : 'They are already on the list', added.length ? { undo: () => undoAdds(ctx, before, added) } : {});
   },
+  // Tap the name in "Did you cook it?": change it in the inventory (name, amount, place) without leaving the planner.
+  'ml-edit-stock'(el, ctx) {
+    const s = ctx.shop.get('stock', el.dataset.id);
+    if (s) openItem(ctx, s, { saved: (id) => fixedHere.add(`${el.dataset.meal}|${id}`) });
+  },
   'ml-cooked'(el, ctx) {
     const m = ctx.shop.get('meals', el.dataset.id);
     if (!m) return;
@@ -353,7 +364,7 @@ export const actions = {
     const before = ids.map((id) => ctx.shop.get('stock', id)).filter(Boolean);
     const today = todayISO();
     ctx.shop.batch(() => {
-      for (const s of before) { const qty = Math.max(0, Number(s.qty) - 1); ctx.shop.put('stock', { ...s, qty, out: qty ? '' : today }); }
+      for (const s of before) { const qty = Math.max(0, roundQty(Number(s.qty) - 1)); ctx.shop.put('stock', { ...s, qty, out: qty ? '' : today }); }
       ctx.shop.patch('meals', m.id, { cooked: 'yes' });
     });
     ctx.toast(before.length ? `Took ${plural(before.length, 'item')} out of the inventory` : `${m.name}: cooked`, {

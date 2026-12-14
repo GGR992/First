@@ -135,3 +135,22 @@ test('meals of the last days to confirm as cooked', () => {
   assert.deepEqual(c.map((x) => x.meal.id), ['m1']);
   assert.deepEqual(c[0].uses.map((u) => u.rec.id), ['freezer|piept pui 1kg']);
 });
+
+import { readAmount, showQty } from '../app/js/shop/inventory.js';
+
+test('reads amounts you type, halves too', () => {
+  assert.equal(readAmount('2'), 2);
+  assert.equal(readAmount('0.5'), 0.5);
+  assert.equal(readAmount('0,5'), 0.5);
+  assert.equal(readAmount('1/2'), 0.5);
+  assert.equal(readAmount('½'), 0.5);
+  assert.equal(readAmount('1 1/2'), 1.5);
+  assert.equal(readAmount(' 0 '), 0);
+  assert.equal(readAmount(''), null);
+  assert.equal(readAmount('abc'), null);
+  assert.equal(readAmount('1/0'), null);
+  assert.equal(readAmount('-1'), null);
+  assert.equal(showQty(0.1 + 0.2), '0.3');
+  assert.equal(showQty(2), '2');
+});
+
