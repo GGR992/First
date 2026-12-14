@@ -154,3 +154,17 @@ test('reads amounts you type, halves too', () => {
   assert.equal(showQty(2), '2');
 });
 
+
+test("today's meals are asked about once their time has passed", () => {
+  const meals = [
+    { id: 'b', date: '2026-12-13', slot: 'breakfast', name: 'Mic dejun', ingredients: ['fasole'] },
+    { id: 'l', date: '2026-12-13', slot: 'lunch', name: 'Pranz', ingredients: ['ceapa'] },
+    { id: 'd', date: '2026-12-13', slot: 'dinner', name: 'Cina', ingredients: ['piept de pui'] },
+    { id: 'y', date: '2026-12-12', slot: 'dinner', name: 'Ieri', ingredients: ['mozzarella'] },
+  ];
+  const ids = (hour) => mealsToConfirm(meals, home, null, '2026-12-13', { hour }).map((x) => x.meal.id);
+  assert.deepEqual(ids(9), ['y']);                  // morning: only yesterday
+  assert.deepEqual(ids(12), ['b', 'y']);            // breakfast from 12:00
+  assert.deepEqual(ids(17), ['l', 'b', 'y']);       // lunch from 17:00, newest first
+  assert.deepEqual(ids(21), ['d', 'l', 'b', 'y']);  // dinner from 21:00
+});

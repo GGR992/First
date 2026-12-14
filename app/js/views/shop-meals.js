@@ -86,7 +86,7 @@ const fixedHere = new Set();
 function confirmCards(ctx) {
   if (!haveStock(ctx)) return '';
   const today = todayISO();
-  return mealsToConfirm(ctx.shop.all('meals'), ctx.shop.all('stock'), insights(ctx).idx, today).slice(0, 2).map(({ meal, uses }) => `
+  return mealsToConfirm(ctx.shop.all('meals'), ctx.shop.all('stock'), insights(ctx).idx, today, { hour: new Date().getHours() }).slice(0, 2).map(({ meal, uses }) => `
     <div class="card ml-confirm" data-meal="${esc(meal.id)}">
       <h2>🍳 ${esc(dayLabel(meal.date, { weekday: 'short' }))}: ${esc(meal.name)}</h2>
       <p class="hint left">Did you cook it? Take what you used out of the inventory:</p>

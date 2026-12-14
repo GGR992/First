@@ -192,14 +192,19 @@ export function cookable(recipes, stock, idx, today, { limit = 5 } = {}) {
     || String(a.recipe.name).localeCompare(String(b.recipe.name))).slice(0, limit);
 }
 
+/** From this hour on, a meal of today counts as eaten and "Did you cook it?" can ask about it (Gabi chose the times). */
+export const MEAL_DONE_HOUR = { breakfast: 12, lunch: 17, dinner: 21, snack: 21 };
+
 /**
- * Meals of the last few days not confirmed as cooked yet, with the inventory records their ingredients used.
- * [{ meal, uses: [{ line, rec }] }] (only meals that use something in the inventory).
+ * Meals not confirmed as cooked yet, with the inventory records their ingredients used: the last few days,
+ * and today's once their time has passed (hour: the hour now, 0-23).
+ * [{ meal, uses: [{ line, rec }] }] (only meals that use something in the inventory), newest first.
  */
-export function mealsToConfirm(meals, stock, idx, today, { days = 3 } = {}) {
+export function mealsToConfirm(meals, stock, idx, today, { days = 3, hour = 0 } = {}) {
   const from = isoAdd(today, -days);
-  return (meals || []).filter((m) => m.date < today && m.date >= from && !m.cooked && m.ingredients?.length)
-    .sort((a, b) => b.date.localeCompare(a.date))
+  const done = (m) => m.date < today || (m.date === today && hour >= (MEAL_DONE_HOUR[m.slot] ?? 21));
+  return (meals || []).filter((m) => m.date <= today && m.date >= from && done(m) && !m.cooked && m.ingredients?.length)
+    .sort((a, b) => b.date.localeCompare(a.date) || (MEAL_DONE_HOUR[b.slot] ?? 21) - (MEAL_DONE_HOUR[a.slot] ?? 21))
     .map((m) => {
       const uses = [];
       for (const line of m.ingredients) {
